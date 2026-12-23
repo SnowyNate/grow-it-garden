@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Grow It! Garden — Hydroponics Simulator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="state-title mobile-tab-bays">
+  <!-- Background Greenhouse Layer -->
+  <div class="greenhouse-bg" aria-hidden="true">
+    <div class="sunbeam beam-1"></div>
+    <div class="sunbeam beam-2"></div>
+    <div class="window-frame"></div>
+    <div class="rafter-top"></div>
+    <div class="floor-tile"></div>
+  </div>
+
+  <!-- Power Outage Dark Overlay -->
+  <div id="outage-overlay" class="outage-overlay hidden" aria-hidden="true">
+    <div class="outage-banner">⚡ POWER OUTAGE — FLIP THE WALL BREAKER! ⚡</div>
+  </div>
+
+  <!-- App Shell (locked single-screen on desktop) -->
+  <div id="app" class="app-shell">
+
+    <!-- TOP HUD BAR -->
+    <header class="hud-bar">
+      <div class="hud-group hud-brand">
+        <!-- Secret Admin Trigger: click 3 times, then hold -->
+        <span id="brand-leaf" class="brand-leaf" role="button" tabindex="-1" title="Grow It! Garden" aria-label="Grow It! Garden"></span>
+        <div class="brand-stack">
+          <div class="brand-title">GROW IT!</div>
+          <div class="day-row">
+            <span id="hud-day" class="pixel-badge badge-day">DAY 1</span>
+            <span id="hud-sun" class="sun-icon" title="Time of day"></span>
+            <span id="hud-clock" class="clock-text">1:00</span>
+          </div>
+        </div>
+        <div class="day-bar-wrap" title="Day Timer">
+          <div id="hud-day-progress" class="day-bar-fill"></div>
+        </div>
+      </div>
+
+      <div class="hud-group hud-quota">
+        <div class="quota-top">
+          <div class="quota-labels">
+            <span class="quota-label">QUOTA <span id="hud-quota-text">$0 / $45</span></span>
+            <span id="hud-quota-status" class="quota-status hidden">✓ MET!</span>
+            <span id="hud-debt-badge" class="debt-badge hidden" title="Missed quota owed — excess earnings auto-pay this debt">DEBT $0</span>
+            <span id="hud-leniency-pill" class="leniency-pill" title="1-day quota leniency remaining this run">GRACE 1</span>
+          </div>
+          <span class="cash-pill" title="Available Cash">💰 <strong id="hud-cash">$20</strong></span>
+        </div>
+        <div class="quota-track">
+          <div id="hud-quota-fill" class="quota-fill"></div>
+        </div>
+      </div>
+
+      <div class="hud-group hud-actions">
+        <div class="mode-pills">
+          <span id="pill-challenges" class="mode-pill">CHALL</span>
+          <span id="pill-pro" class="mode-pill hidden">PRO</span>
+        </div>
+        <button id="btn-open-shop" class="px-btn btn-amber btn-sm" title="Open live Shop (0.25× slow-mo, +25% to 2× markup)">🛒 SHOP</button>
+        <a href="reference.html" target="_blank" rel="noopener" id="hud-ref-btn" class="px-btn btn-cream btn-sm" title="Open Hydroponic Reference Sheet in a new tab">REF ↗</a>
+        <button id="btn-mute" class="px-btn btn-wood btn-sm" title="Toggle Sound (M)" aria-label="Toggle Sound">🔊</button>
+        <button id="btn-pause" class="px-btn btn-wood btn-sm" title="Pause Game (P)" aria-label="Pause Game">⏸</button>
+        <button id="btn-help-hud" class="px-btn btn-wood btn-sm" title="How to Play" aria-label="How to Play">?</button>
+      </div>
+    </header>
+
+    <!-- MAIN GREENHOUSE WORKSPACE -->
+    <main class="workspace">
+      <!-- 2x2 Hydroponic Bay Grid -->
+      <section id="bay-grid" class="bay-grid" data-mobile-panel="bays" aria-label="Hydroponic Bays">
+        <!-- Populated by JS -->
+      </section>
+
+      <!-- RIGHT CONTROL WALL (Breaker, Supplies, Seeds, Reference) -->
+      <aside class="side-wall">
+        <!-- Wall Breaker Box -->
+        <div id="breaker-panel" class="wall-card breaker-card" data-mobile-panel="breaker">
+          <div class="wall-card-title">
+            <span>BREAKER</span>
+            <span id="breaker-led" class="led led-green"></span>
+          </div>
+          <div class="breaker-body">
+            <button id="btn-breaker" class="breaker-switch on" title="Flip Power Breaker (B)">
+              <span class="breaker-track">
+                <span class="breaker-lever"></span>
+              </span>
+              <span id="breaker-state-text" class="breaker-label">ON</span>
+            </button>
+            <div class="breaker-meta">
+              <div id="breaker-status-desc" class="micro-note">Power stable</div>
+              <div id="battery-badge" class="battery-pill hidden">🔋 BACKUP</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Supply Pantry (no emergency buttons — use midday Shop!) -->
+        <div id="supply-card" class="wall-card supply-card" data-mobile-panel="supplies">
+          <div class="wall-card-title">
+            <span>SUPPLIES</span>
+            <span class="micro-hint">Use 🛒 SHOP to refill</span>
+          </div>
+          <div id="supply-list" class="supply-list">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+
+        <!-- Seed Drawer -->
+        <div id="seed-card" class="wall-card seed-card" data-mobile-panel="seeds">
+          <div class="wall-card-title">
+            <span>SEEDS</span>
+            <span class="micro-hint">Click slot to plant</span>
+          </div>
+          <div id="seed-list" class="seed-list">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+
+        <!-- Live Crop Guide / Pro Mode Box -->
+        <div id="guide-card" class="wall-card guide-card" data-mobile-panel="guide">
+          <div class="wall-card-title">
+            <span id="guide-title">PLANT GUIDE</span>
+            <a href="reference.html" target="_blank" rel="noopener" class="mini-link">FULL ↗</a>
+          </div>
+          <div id="guide-body" class="guide-body">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- BOTTOM STATUS TICKER -->
+    <footer class="ticker-bar">
+      <div class="ticker-dot"></div>
+      <div id="ticker-viewport" class="ticker-viewport">
+        <div id="ticker-text" class="ticker-text">Welcome to Grow It! Garden! Select a seed and click an empty slot to plant.</div>
+      </div>
+      <div class="ticker-stats">
+        <span>HARVESTED: <strong id="hud-harvests">0</strong></span>
+        <span>BEST: <strong id="hud-best">Day 0</strong></span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- MOBILE BOTTOM NAVIGATION BAR (shown on narrow screens via CSS) -->
+  <nav id="mobile-nav" class="mobile-nav" aria-label="Section switcher">
+    <button class="mobile-nav-btn active" data-tab="bays">
+      <span class="mnav-icon">🌿</span>
+      <span class="mnav-label">BAYS</span>
+    </button>
+    <button class="mobile-nav-btn" data-tab="supplies">
+      <span class="mnav-icon">🧪</span>
+      <span class="mnav-label">SUPPLIES</span>
+    </button>
+    <button class="mobile-nav-btn" data-tab="seeds">
+      <span class="mnav-icon">🌱</span>
+      <span class="mnav-label">SEEDS</span>
+    </button>
+    <button class="mobile-nav-btn" data-tab="guide">
+      <span class="mnav-icon">📖</span>
+      <span class="mnav-label">GUIDE</span>
+    </button>
+  </nav>
+
+  <!-- FLOATING POPUP LAYER -->
+  <div id="popup-layer" class="popup-layer" aria-hidden="true"></div>
+
+  <!-- TITLE OVERLAY -->
+  <div id="modal-title" class="modal-backdrop">
+    <div class="modal-panel title-panel">
+      <div class="title-canvas-wrap">
+        <canvas id="title-art" width="160" height="52"></canvas>
+      </div>
+      <h1 class="game-title">GROW IT!<br /><span>GARDEN</span></h1>
+      <p class="game-subtitle">Cozy Hydroponics Simulator &bull; Endless Quota Run</p>
+
+      <div class="toggle-grid">
+        <div class="toggle-row">
+          <div class="toggle-info">
+            <div class="toggle-name">Random Challenges</div>
+            <div class="toggle-desc">Algae blooms, root rot, clogged pumps &amp; power outages</div>
+          </div>
+          <button id="toggle-challenges" class="px-toggle on" data-state="on">ON</button>
+        </div>
+
+        <div class="toggle-row">
+          <div class="toggle-info">
+            <div class="toggle-name">Pro Mode</div>
+            <div class="toggle-desc">Hides optimal ranges &mdash; use the Reference Sheet in a new tab</div>
+          </div>
+          <button id="toggle-pro" class="px-toggle off" data-state="off">OFF</button>
+        </div>
+      </div>
+
+      <div class="title-actions">
+        <button id="btn-start" class="px-btn btn-green btn-lg">▶ START DAY 1</button>
+        <div class="title-sub-actions">
+          <a href="reference.html" target="_blank" rel="noopener" class="px-btn btn-cream">OPEN REF SHEET ↗</a>
+          <button id="btn-help-title" class="px-btn btn-wood">HOW TO PLAY</button>
+        </div>
+      </div>
+
+      <div id="title-highscore" class="highscore-strip">
+        No runs yet &mdash; start growing to set your record!
+      </div>
+    </div>
+  </div>
+
+  <!-- PAUSE OVERLAY -->
+  <div id="modal-pause" class="modal-backdrop hidden">
+    <div class="modal-panel compact-panel">
+      <h2 class="modal-heading">PAUSED</h2>
+      <p class="modal-copy">Take a breather — your plants won't bolt while paused.</p>
+      <div class="modal-btn-row">
+        <button id="btn-resume" class="px-btn btn-green">▶ RESUME</button>
+        <a href="reference.html" target="_blank" rel="noopener" class="px-btn btn-cream">REF SHEET ↗</a>
+        <button id="btn-restart-pause" class="px-btn btn-red">RESTART</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SHOP MODAL (Between-Day Normal + Midday Slow-Mo Marked-Up) -->
+  <div id="modal-shop" class="modal-backdrop hidden">
+    <div class="modal-panel shop-panel">
+      <div class="shop-header">
+        <div>
+          <h2 id="shop-title" class="modal-heading">DAY 1 CLEARED!</h2>
+          <div id="shop-summary" class="shop-summary">Revenue $64 / $45 &bull; Bonus +$24</div>
+        </div>
+        <div class="shop-header-right">
+          <div class="shop-wallet">
+            <div class="wallet-label">CASH</div>
+            <div id="shop-cash" class="wallet-value">$88</div>
+          </div>
+          <button id="btn-close-shop" class="px-btn btn-wood btn-sm hidden" title="Close Shop">✕</button>
+        </div>
+      </div>
+
+      <!-- Midday live slow-mo & markup banner -->
+      <div id="shop-markup-banner" class="markup-banner hidden">
+        <span class="markup-text">⚠ MIDDAY MARKUP: <strong id="shop-markup-pct">+25%</strong></span>
+        <span class="slowmo-badge">🐢 0.25× TIMER: <strong id="shop-live-clock">1:00</strong></span>
+      </div>
+
+      <!-- Between-day next quota / leniency banner -->
+      <div id="shop-next-banner" class="next-quota-banner">
+        Next up: <strong id="shop-next-day">Day 2</strong> &mdash; Quota: <strong id="shop-next-quota">$75</strong>
+        <span id="shop-leniency-note" class="next-note">(Live plants carry over!)</span>
+      </div>
+
+      <div class="shop-tabs" role="tablist">
+        <button class="shop-tab active" data-tab="supplies">Supplies</button>
+        <button class="shop-tab" data-tab="seeds">Seeds</button>
+        <button class="shop-tab" data-tab="systems">Systems</button>
+        <button class="shop-tab" data-tab="upgrades">Upgrades</button>
+      </div>
+
+      <div id="shop-content" class="shop-content">
+        <!-- Populated by JS -->
+      </div>
+
+      <div class="shop-footer">
+        <a href="reference.html" target="_blank" rel="noopener" class="px-btn btn-cream btn-sm">REF SHEET ↗</a>
+        <div class="shop-footer-actions">
+          <button id="btn-resume-day" class="px-btn btn-green btn-lg hidden">▶ BACK TO GARDEN</button>
+          <button id="btn-next-day" class="px-btn btn-green btn-lg">START DAY 2 ▶</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- GAME OVER MODAL -->
+  <div id="modal-gameover" class="modal-backdrop hidden">
+    <div class="modal-panel compact-panel gameover-panel">
+      <div class="gameover-tag">QUOTA MISSED</div>
+      <h2 class="modal-heading">SEASON ENDED</h2>
+      <p id="gameover-reason" class="modal-copy">You came up short of Day 3's quota.</p>
+      <div class="stats-box">
+        <div class="stat-cell"><span>Days Survived</span><strong id="go-days">2</strong></div>
+        <div class="stat-cell"><span>Total Harvests</span><strong id="go-harvests">14</strong></div>
+        <div class="stat-cell"><span>Total Revenue</span><strong id="go-revenue">$210</strong></div>
+        <div class="stat-cell"><span>Personal Best</span><strong id="go-best">Day 2</strong></div>
+      </div>
+      <div class="modal-btn-row">
+        <button id="btn-retry" class="px-btn btn-green btn-lg">↻ PLAY AGAIN</button>
+        <button id="btn-to-title" class="px-btn btn-wood">TITLE MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- HOW TO PLAY MODAL -->
+  <div id="modal-help" class="modal-backdrop hidden">
+    <div class="modal-panel help-panel">
+      <div class="help-header">
+        <h2 class="modal-heading">HOW TO PLAY</h2>
+        <button id="btn-close-help" class="px-btn btn-wood btn-sm">✕</button>
+      </div>
+      <div class="help-grid">
+        <div class="help-block">
+          <h3>1. Plant &amp; Harvest</h3>
+          <p>Select a seed from the pantry, then click an empty pot inside any unlocked bay. Crops grow through <strong>Seed &rarr; Seedling &rarr; Growing &rarr; Ripe &rarr; Overgrown</strong>. Click a sparkling <strong>Ripe</strong> crop for full payout! Wait too long and it bolts (40% salvage) or dies.</p>
+        </div>
+        <div class="help-block">
+          <h3>2. Balance pH, EC &amp; Light</h3>
+          <p>Use each bay's dock buttons to spend finite supplies: <strong>pH&minus;/pH+</strong> (pH Down / Up), <strong>EC&minus;/EC+</strong> (Fresh Water / Nutrients A+B), and the free 3-step <strong>Light</strong> switch (Low / Med / High). Note: Lettuce &amp; Spinach bolt faster under High light!</p>
+        </div>
+        <div class="help-block">
+          <h3>3. Random Challenges</h3>
+          <p><strong>Algae:</strong> Clear instantly with <strong>H₂O₂</strong> or click <strong>SCRUB</strong> 4×.<br />
+          <strong>Root Rot:</strong> Treat immediately with <strong>H₂O₂</strong>.<br />
+          <strong>Clogged Pump:</strong> Click <strong>FLUSH</strong> (or the red wrench) 3×.<br />
+          <strong>Power Outage:</strong> Flip the <strong>Wall Breaker</strong> (or press <kbd>B</kbd>).</p>
+        </div>
+        <div class="help-block">
+          <h3>4. Quota, Shop &amp; Grace</h3>
+          <p>You can open the <strong>Midday Shop</strong> anytime during a day at <strong>0.25× slow-mo</strong>, though prices carry a markup (+25% Day 1 up to 2× later). You also get <strong>1-day leniency per run</strong>: if you miss a quota once, you must pay off the owed <strong>DEBT</strong> the next day (excess revenue pays it automatically).</p>
+        </div>
+      </div>
+      <div class="help-keys">
+        <strong>Keys:</strong> <kbd>1–5</kbd> Select seed &bull; <kbd>S</kbd> Shop &bull; <kbd>B</kbd> Breaker &bull; <kbd>P</kbd> Pause &bull; <kbd>M</kbd> Mute
+      </div>
+      <div class="modal-btn-row" style="margin-top: 12px;">
+        <a href="reference.html" target="_blank" rel="noopener" class="px-btn btn-cream">OPEN FULL REF SHEET ↗</a>
+        <button id="btn-close-help-2" class="px-btn btn-green">GOT IT!</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECRET ADMIN PANEL (3× click green leaf/lemon icon + hold) -->
+  <div id="modal-admin" class="modal-backdrop hidden">
+    <div class="modal-panel admin-panel">
+      <div class="admin-header">
+        <div>
+          <h2 class="admin-heading">⚙ ADMIN TEST CONSOLE</h2>
+          <div id="admin-status" class="admin-sub">Live testing tools — changes apply immediately.</div>
+        </div>
+        <button id="btn-close-admin" class="px-btn btn-red btn-sm">✕</button>
+      </div>
+
+      <div class="admin-grid">
+        <!-- Economy -->
+        <section class="admin-box">
+          <h3>ECONOMY &amp; CASH</h3>
+          <div class="admin-row">
+            <input id="admin-cash-input" class="admin-input" type="number" value="250" step="10" min="0" />
+            <button id="admin-add-cash" class="px-btn btn-green btn-sm">+ ADD</button>
+            <button id="admin-set-cash" class="px-btn btn-amber btn-sm">SET</button>
+          </div>
+          <div class="admin-row wrap">
+            <button class="px-btn btn-cream btn-sm" data-admin-cash="50">+$50</button>
+            <button class="px-btn btn-cream btn-sm" data-admin-cash="250">+$250</button>
+            <button class="px-btn btn-cream btn-sm" data-admin-cash="1000">+$1k</button>
+            <button class="px-btn btn-cream btn-sm" data-admin-cash="5000">+$5k</button>
+          </div>
+          <div class="admin-row wrap">
+            <button id="admin-meet-quota" class="px-btn btn-green btn-sm">FILL QUOTA</button>
+            <button id="admin-clear-debt" class="px-btn btn-blue btn-sm">CLEAR DEBT</button>
+            <button id="admin-reset-leniency" class="px-btn btn-blue btn-sm">RESET GRACE</button>
+          </div>
+        </section>
+
+        <!-- Day & Timer -->
+        <section class="admin-box">
+          <h3>DAY, TIME &amp; MODES</h3>
+          <div class="admin-row">
+            <label for="admin-day-input" class="admin-lbl">Day</label>
+            <input id="admin-day-input" class="admin-input narrow" type="number" value="1" min="1" />
+            <button id="admin-set-day" class="px-btn btn-amber btn-sm">SET DAY</button>
+          </div>
+          <div class="admin-row wrap">
+            <button id="admin-time-plus" class="px-btn btn-cream btn-sm">+15s</button>
+            <button id="admin-time-minus" class="px-btn btn-cream btn-sm">-15s</button>
+            <button id="admin-freeze-time" class="px-btn btn-wood btn-sm">FREEZE: OFF</button>
+            <button id="admin-end-day" class="px-btn btn-red btn-sm">END DAY NOW</button>
+          </div>
+          <div class="admin-row wrap">
+            <button id="admin-toggle-chall" class="px-btn btn-wood btn-sm">CHALL: ON</button>
+            <button id="admin-toggle-pro" class="px-btn btn-wood btn-sm">PRO: OFF</button>
+          </div>
+        </section>
+
+        <!-- Stock & Systems -->
+        <section class="admin-box">
+          <h3>SUPPLIES, SEEDS &amp; BAYS</h3>
+          <div class="admin-row wrap">
+            <button id="admin-restock-supplies" class="px-btn btn-green btn-sm">+10 ALL SUPPLIES</button>
+            <button id="admin-restock-seeds" class="px-btn btn-green btn-sm">+10 ALL SEEDS</button>
+            <button id="admin-unlock-bays" class="px-btn btn-amber btn-sm">UNLOCK ALL BAYS</button>
+            <button id="admin-max-upgrades" class="px-btn btn-amber btn-sm">MAX UPGRADES</button>
+          </div>
+          <div class="admin-row wrap">
+            <button id="admin-ripen-all" class="px-btn btn-cream btn-sm">RIPEN ALL</button>
+            <button id="admin-heal-all" class="px-btn btn-cream btn-sm">HEAL ALL</button>
+            <button id="admin-stabilize-bays" class="px-btn btn-blue btn-sm">pH 6 / EC 1.5</button>
+            <button id="admin-clear-dead" class="px-btn btn-wood btn-sm">CLEAR DEAD</button>
+          </div>
+        </section>
+
+        <!-- Hazards & Events -->
+        <section class="admin-box">
+          <h3>MANUAL EVENT TRIGGERS</h3>
+          <div class="admin-row">
+            <label for="admin-bay-select" class="admin-lbl">Bay</label>
+            <select id="admin-bay-select" class="admin-input">
+              <option value="random">Random Unlocked</option>
+              <option value="tabletop">Tabletop</option>
+              <option value="dwc">DWC Bay</option>
+              <option value="nft">NFT Bay</option>
+              <option value="wall">Wall Garden</option>
+            </select>
+          </div>
+          <div class="admin-row wrap">
+            <button id="admin-trig-algae" class="px-btn btn-red btn-sm">ALGAE</button>
+            <button id="admin-trig-rot" class="px-btn btn-red btn-sm">ROOT ROT</button>
+            <button id="admin-trig-clog" class="px-btn btn-red btn-sm">CLOG PUMP</button>
+            <button id="admin-trig-outage" class="px-btn btn-red btn-sm">OUTAGE</button>
+          </div>
+          <div class="admin-row wrap">
+            <button id="admin-restore-power" class="px-btn btn-green btn-sm">RESTORE POWER</button>
+            <button id="admin-clear-hazards" class="px-btn btn-green btn-sm">CLEAR HAZARDS</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
