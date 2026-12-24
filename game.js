@@ -1,10 +1,14 @@
 /* =====================================================================
    GROW IT! GARDEN — Hydroponics Simulator (game.js)
    Features:
-   - Live Midday Shop (0.25x slow-mo timer + +25% to 2x dynamic markup)
+   - Animated sparkling title screen pixel diorama (240x72)
+   - Exponential daily quotas + heavy-feeder EC drain scaling
+   - Rotating daily Market Demand, Oversupply Saturation & Chef's Orders
+   - Auto-save & resume run via localStorage (+ live ● SAVED indicator)
+   - Midday Live Shop (0.25x slow-mo timer + +25% to 2x dynamic markup)
    - 1-day quota leniency per run with auto-paid missed-quota debt
-   - Smooth scrolling status ticker + mobile tabbed bottom nav
-   - No emergency refills (shop-only resupply)
+   - Smooth scrolling ticker + mobile tabbed bottom nav
+   - Rich Web Audio SFX pack (pours, fizz, wrench, chimes, order fanfare)
    - Secret Admin Test Console (click top-left lemon icon 3x, then hold)
    ===================================================================== */
 
@@ -16,7 +20,9 @@
      ------------------------------------------------------------------- */
   const DAY_DURATION = 60; // seconds per day
   const MIDDAY_SLOW_SCALE = 0.25; // shop slow-mo multiplier
-  const STORAGE_KEY = 'growItGardenBest_v2';
+  const BEST_STORAGE_KEY = 'growItGardenBest_v2';
+  const SAVE_STORAGE_KEY = 'growItGardenSave_v3';
+  const SAVE_VERSION = 3;
   const LIGHT_NAMES = ['Low', 'Med', 'High'];
   const LIGHT_CLASSES = ['light-low', 'light-med', 'light-high'];
 
@@ -35,8 +41,9 @@
       ph: [5.5, 6.5],
       ec: [0.8, 1.4],
       light: 0, // Low
+      ecDrain: 0.78,
       boltsFastInHigh: true,
-      note: 'Bolts fast in High light!'
+      note: 'Light feeder. Bolts fast in High light!'
     },
     spinach: {
       id: 'spinach',
@@ -52,6 +59,7 @@
       ph: [6.0, 7.0],
       ec: [1.5, 2.2],
       light: 1, // Med
+      ecDrain: 1.12,
       boltsFastInHigh: true,
       note: 'Bolts fast in High light!'
     },
@@ -69,8 +77,9 @@
       ph: [5.5, 6.5],
       ec: [1.0, 1.6],
       light: 2, // High
+      ecDrain: 1.0,
       boltsFastInHigh: false,
-      note: 'Loves bright LEDs.'
+      note: 'Loves bright LEDs & steady pH.'
     },
     strawberry: {
       id: 'strawberry',
@@ -80,14 +89,15 @@
       accent: '#9c2420',
       seedPrice: 10,
       seedPack: 3,
-      payout: 34,
+      payout: 32,
       growTime: 34,
       boltTime: 16,
       ph: [5.5, 6.2],
       ec: [1.4, 2.0],
       light: 2, // High
+      ecDrain: 1.45,
       boltsFastInHigh: false,
-      note: 'Sweet high-margin berries.'
+      note: 'Sweet high-margin berries. Moderate drain.'
     },
     pepper: {
       id: 'pepper',
@@ -97,14 +107,15 @@
       accent: '#b55e12',
       seedPrice: 12,
       seedPack: 2,
-      payout: 42,
+      payout: 38,
       growTime: 38,
       boltTime: 18,
       ph: [6.0, 6.5],
       ec: [2.0, 2.8],
       light: 2, // High
+      ecDrain: 2.05,
       boltsFastInHigh: false,
-      note: 'Heavy feeder, top payout.'
+      note: 'Heavy feeder — drains EC fast!'
     }
   };
   const CROP_ORDER = ['lettuce', 'spinach', 'basil', 'strawberry', 'pepper'];
@@ -171,16 +182,20 @@
 
   const UPGRADES_DEF = [
     { id: 'battery', name: 'Backup Battery',  max: 1, basePrice: 85,  step: 0,  desc: 'Keeps bays powered during Wall Breaker outages.' },
-    { id: 'dosing',  name: 'Auto-Doser',      max: 2, basePrice: 110, step: 75, desc: 'Slows pH & EC drift by 30% per level.' },
-    { id: 'leds',    name: 'Full-Spec LEDs',  max: 2, basePrice: 95,  step: 65, desc: 'Boosts crop growth speed by +18% per level.' },
-    { id: 'market',  name: 'Farmers Market',  max: 2, basePrice: 120, step: 80, desc: 'Increases all harvest payouts by +15% per level.' },
-    { id: 'uv',      name: 'UV Sterilizer',   max: 2, basePrice: 105, step: 70, desc: 'Reduces hazard spawn rate by 35% per level.' }
+    { id: 'dosing',  name: 'Auto-Doser',      max: 2, basePrice: 115, step: 80, desc: 'Slows pH & EC drift by 30% per level.' },
+    { id: 'leds',    name: 'Full-Spec LEDs',  max: 2, basePrice: 100, step: 75, desc: 'Boosts crop growth speed by +18% per level.' },
+    { id: 'market',  name: 'Farmers Market',  max: 2, basePrice: 130, step: 95, desc: 'Increases all harvest payouts by +15% per level.' },
+    { id: 'uv',      name: 'UV Sterilizer',   max: 2, basePrice: 110, step: 75, desc: 'Reduces hazard spawn rate by 35% per level.' }
   ];
 
   /* -------------------------------------------------------------------
-     AUDIO (tiny cozy Web Audio synth)
+     AUDIO (Rich Cozy Web Audio Synth)
      ------------------------------------------------------------------- */
   let audioCtx = null;
+  let noiseBuf = null;
+  let lastRipeChimeTs = 0;
+  let lastUrgentSecond = -1;
+
   function ensureAudio() {
     if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
       try {
@@ -190,60 +205,156 @@
     if (audioCtx && audioCtx.state === 'suspended') {
       audioCtx.resume().catch(() => {});
     }
+    if (audioCtx && !noiseBuf) {
+      try {
+        const len = Math.floor(audioCtx.sampleRate * 0.45);
+        noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+        const data = noiseBuf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      } catch (_) {}
+    }
   }
 
-  function playTone(freq, dur = 0.08, type = 'square', gainVal = 0.045, slideTo = null) {
+  function playTone(freq, dur = 0.08, type = 'square', gainVal = 0.045, slideTo = null, delay = 0) {
     if (state.muted || !audioCtx) return;
     try {
-      const now = audioCtx.currentTime;
+      const start = audioCtx.currentTime + delay;
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       osc.type = type;
-      osc.frequency.setValueAtTime(freq, now);
-      if (slideTo !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), now + dur);
-      gain.gain.setValueAtTime(gainVal, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.frequency.setValueAtTime(freq, start);
+      if (slideTo !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), start + dur);
+      gain.gain.setValueAtTime(gainVal, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
-      osc.start(now);
-      osc.stop(now + dur + 0.01);
+      osc.start(start);
+      osc.stop(start + dur + 0.015);
+    } catch (_) {}
+  }
+
+  function playNoise(dur = 0.12, filterType = 'bandpass', freqStart = 900, freqEnd = 450, gainVal = 0.05, q = 1.5, delay = 0) {
+    if (state.muted || !audioCtx || !noiseBuf) return;
+    try {
+      const start = audioCtx.currentTime + delay;
+      const src = audioCtx.createBufferSource();
+      src.buffer = noiseBuf;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = filterType;
+      filter.Q.setValueAtTime(q, start);
+      filter.frequency.setValueAtTime(freqStart, start);
+      if (freqEnd !== null) filter.frequency.exponentialRampToValueAtTime(Math.max(80, freqEnd), start + dur);
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(gainVal, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+      src.start(start);
+      src.stop(start + dur + 0.02);
     } catch (_) {}
   }
 
   const sfx = {
-    click:   () => playTone(520, 0.04, 'triangle', 0.04, 620),
-    plant:   () => playTone(320, 0.07, 'triangle', 0.05, 480),
-    dose:    () => playTone(440, 0.09, 'sine', 0.045, 360),
+    click:   () => playTone(520, 0.04, 'triangle', 0.038, 630),
+    plant:   () => {
+      playNoise(0.055, 'lowpass', 650, 260, 0.045, 0.9);
+      playTone(300, 0.08, 'triangle', 0.05, 510, 0.02);
+    },
+    phDose:  (isUp) => {
+      playTone(isUp ? 480 : 410, 0.075, 'sine', 0.05, isUp ? 690 : 270);
+      playTone(isUp ? 740 : 320, 0.05, 'triangle', 0.03, null, 0.055);
+    },
+    waterPour: () => {
+      playNoise(0.18, 'bandpass', 1100, 420, 0.075, 1.1);
+      playTone(280, 0.09, 'sine', 0.025, 420, 0.05);
+    },
+    nutrientDose: () => {
+      playTone(330, 0.06, 'sine', 0.045, 440);
+      playTone(460, 0.07, 'sine', 0.045, 590, 0.06);
+    },
+    h2o2Fizz: () => {
+      playNoise(0.28, 'highpass', 2400, 4600, 0.06, 0.8);
+      playTone(660, 0.08, 'triangle', 0.04, 990, 0.07);
+      playTone(990, 0.11, 'triangle', 0.04, 1320, 0.15);
+    },
+    lightSwitch: (level) => {
+      const f = [360, 480, 640][level] || 480;
+      playTone(f * 0.7, 0.03, 'square', 0.025);
+      playTone(f, 0.08, 'triangle', 0.04, f * 1.22, 0.025);
+    },
+    scrub: () => {
+      playNoise(0.08, 'bandpass', 1900, 950, 0.07, 1.8);
+      playTone(260, 0.04, 'triangle', 0.025, 340);
+    },
+    wrench: () => {
+      playTone(760, 0.05, 'square', 0.025, 620);
+      playTone(1180, 0.08, 'triangle', 0.04, 880, 0.01);
+    },
+    breakerOff: () => {
+      playTone(220, 0.14, 'sawtooth', 0.045, 65);
+      playNoise(0.07, 'lowpass', 700, 200, 0.06);
+    },
+    breakerOn: () => {
+      playNoise(0.05, 'bandpass', 1200, 600, 0.05);
+      playTone(190, 0.14, 'triangle', 0.05, 520, 0.025);
+      playTone(520, 0.1, 'sine', 0.035, 660, 0.1);
+    },
     harvest: () => {
       playTone(523, 0.07, 'triangle', 0.06);
-      setTimeout(() => playTone(659, 0.08, 'triangle', 0.06), 60);
-      setTimeout(() => playTone(784, 0.12, 'triangle', 0.055), 120);
+      playTone(659, 0.08, 'triangle', 0.06, null, 0.055);
+      playTone(784, 0.13, 'triangle', 0.055, null, 0.11);
     },
-    buy:     () => {
-      playTone(587, 0.06, 'square', 0.035);
-      setTimeout(() => playTone(880, 0.1, 'triangle', 0.05), 55);
+    ripeChime: () => {
+      const now = performance.now();
+      if (now - lastRipeChimeTs < 450) return;
+      lastRipeChimeTs = now;
+      playTone(880, 0.09, 'sine', 0.028);
+      playTone(1318, 0.12, 'sine', 0.024, null, 0.06);
     },
-    hazard:  () => playTone(210, 0.22, 'sawtooth', 0.04, 130),
-    fix:     () => {
+    orderComplete: () => {
+      [523, 659, 784, 1046, 1318].forEach((f, i) => {
+        playTone(f, 0.14, 'triangle', 0.055, null, i * 0.06);
+      });
+    },
+    marketBell: () => {
+      playTone(1046, 0.22, 'sine', 0.045);
+      playTone(2092, 0.14, 'sine', 0.018);
+      playTone(1318, 0.26, 'sine', 0.04, null, 0.09);
+    },
+    buy: () => {
+      playTone(587, 0.06, 'square', 0.032);
+      playTone(880, 0.11, 'triangle', 0.048, null, 0.055);
+      playTone(1174, 0.09, 'sine', 0.03, null, 0.11);
+    },
+    hazard: () => {
+      playTone(210, 0.14, 'sawtooth', 0.038, 135);
+      playTone(195, 0.18, 'sawtooth', 0.038, 115, 0.17);
+    },
+    fix: () => {
       playTone(392, 0.06, 'triangle', 0.05);
-      setTimeout(() => playTone(587, 0.1, 'triangle', 0.05), 65);
+      playTone(523, 0.07, 'triangle', 0.05, null, 0.055);
+      playTone(659, 0.11, 'triangle', 0.055, null, 0.11);
     },
-    dayWin:  () => {
-      [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => playTone(f, 0.13, 'triangle', 0.055), i * 85));
+    dayWin: () => {
+      [523, 659, 784, 1046].forEach((f, i) => playTone(f, 0.14, 'triangle', 0.055, null, i * 0.085));
     },
-    grace:   () => {
-      [392, 349, 311, 349].forEach((f, i) => setTimeout(() => playTone(f, 0.14, 'sawtooth', 0.03), i * 110));
+    grace: () => {
+      [392, 349, 311, 349].forEach((f, i) => playTone(f, 0.15, 'sawtooth', 0.03, null, i * 0.105));
     },
-    lose:    () => {
-      [330, 294, 247, 196].forEach((f, i) => setTimeout(() => playTone(f, 0.22, 'sawtooth', 0.035), i * 140));
+    lose: () => {
+      [330, 294, 247, 196].forEach((f, i) => playTone(f, 0.22, 'sawtooth', 0.035, null, i * 0.14));
     },
-    admin:   () => {
-      [440, 554, 659, 880].forEach((f, i) => setTimeout(() => playTone(f, 0.08, 'square', 0.03), i * 45));
+    tickUrgent: (sec) => {
+      playTone(sec <= 3 ? 980 : 760, 0.035, 'square', 0.022);
+    },
+    admin: () => {
+      [440, 554, 659, 880].forEach((f, i) => playTone(f, 0.08, 'square', 0.028, null, i * 0.045));
     }
   };
 
   /* -------------------------------------------------------------------
-     STATE
+     STATE & PERSISTENCE
      ------------------------------------------------------------------- */
   let state = createInitialState(true, false, false);
   let bestStats = loadBest();
@@ -252,8 +363,19 @@
   let lastFrameTs = 0;
   let animClock = 0;
   let uiTickAccum = 0;
+  let autoSaveAccum = 0;
+  let savePulseTimer = null;
   let lastTickerMsg = '';
   let bayDomMap = {}; // bayId -> cached DOM references
+
+  // Title screen pollen motes (pre-seeded for cozy drifting animation)
+  const TITLE_POLLEN = Array.from({ length: 16 }, (_, i) => ({
+    x: ((i * 19.3) % 232) + 4,
+    y: (i * 13.7) % 68,
+    speed: 4 + (i % 5) * 1.4,
+    drift: 0.8 + (i % 4) * 0.4,
+    phase: i * 0.9
+  }));
 
   function createEmptySlot() {
     return {
@@ -282,15 +404,24 @@
     };
   }
 
+  /* Exponential daily quotas: $50, $75, $115, $170, $260, $395, $595, $895... */
   function getQuotaForDay(day) {
     const d = Math.max(1, day);
-    return 45 + 30 * (d - 1) + 5 * (d - 1) * (d - 2);
+    return Math.round((50 * Math.pow(1.51, d - 1)) / 5) * 5;
+  }
+
+  function createDefaultMarket() {
+    return { lettuce: 1.0, spinach: 1.0, basil: 1.0, strawberry: 1.0, pepper: 1.0 };
+  }
+
+  function createDefaultCounts() {
+    return { lettuce: 0, spinach: 0, basil: 0, strawberry: 0, pepper: 0 };
   }
 
   function createInitialState(challengesEnabled, proMode, muted) {
     const bays = {};
     for (const id of BAY_ORDER) bays[id] = createBay(BAYS_DEF[id]);
-    return {
+    const st = {
       mode: 'title', // title | playing | shop-live | shop-between | paused | gameover
       day: 1,
       timeLeft: DAY_DURATION,
@@ -298,9 +429,9 @@
       cash: 20,
       dayRevenue: 0,
       dayQuota: getQuotaForDay(1),
-      dayDebtStart: 0,    // missed quota carried into current day
-      quotaDebt: 0,       // remaining unpaid portion of dayDebtStart
-      leniencyLeft: 1,    // 1-day leniency per run
+      dayDebtStart: 0,
+      quotaDebt: 0,
+      leniencyLeft: 1,
       lastDayResult: null,
       totalHarvests: 0,
       totalRevenue: 0,
@@ -311,6 +442,11 @@
       hazardCooldown: 14,
       selectedSeed: 'lettuce',
       selectedBay: 'tabletop',
+      market: createDefaultMarket(),
+      lastHotCrop: null,
+      saturation: createDefaultCounts(),
+      harvestedToday: createDefaultCounts(),
+      chefOrder: { items: [], bonus: 20, claimed: false },
       supplies: {
         phDown: 6,
         phUp: 6,
@@ -334,11 +470,154 @@
       },
       bays
     };
+    return st;
   }
 
+  /* -------------------------------------------------------------------
+     MARKET DEMAND, SATURATION & CHEF'S ORDER
+     ------------------------------------------------------------------- */
+  function rollMarketDemand(isDayStart = true) {
+    const next = createDefaultMarket();
+    let hot, up, low;
+
+    if (state.day === 1 && isDayStart) {
+      // Friendly Day 1 board featuring starter seeds, hinting at pepper slumps
+      const starters = ['lettuce', 'spinach'];
+      hot = starters[Math.floor(Math.random() * starters.length)];
+      up = starters.find((c) => c !== hot);
+      low = Math.random() < 0.5 ? 'pepper' : 'strawberry';
+    } else {
+      const pool = CROP_ORDER.filter((c) => c !== state.lastHotCrop);
+      hot = pool[Math.floor(Math.random() * pool.length)];
+
+      const upPool = CROP_ORDER.filter((c) => c !== hot);
+      up = upPool[Math.floor(Math.random() * upPool.length)];
+
+      // Slightly bias LOW toward heavily saturated crops or Pepper/Strawberry
+      const lowPool = CROP_ORDER.filter((c) => c !== hot && c !== up);
+      low = lowPool[Math.floor(Math.random() * lowPool.length)];
+    }
+
+    next[hot] = 1.6;
+    next[up] = 1.25;
+    next[low] = 0.65;
+    state.market = next;
+    state.lastHotCrop = hot;
+  }
+
+  function decaySaturationForNewDay() {
+    for (const id of CROP_ORDER) {
+      const sold = state.harvestedToday[id] || 0;
+      const cur = state.saturation[id] || 0;
+      if (sold === 0) {
+        // Giving a crop a rest clears oversupply fast!
+        state.saturation[id] = Math.max(0, cur - 3);
+      } else if (sold <= 2) {
+        state.saturation[id] = Math.max(0, cur - 1);
+      }
+      // If sold 3+ in one day, oversupply persists into the next day!
+      state.harvestedToday[id] = 0;
+    }
+  }
+
+  function generateChefOrder() {
+    const items = [];
+    if (state.day === 1) {
+      items.push({ cropId: 'lettuce', need: 1, got: 0 });
+      items.push({ cropId: 'spinach', need: 1, got: 0 });
+    } else {
+      const numCrops = state.day >= 4 ? 3 : 2;
+      const qtyBase = state.day >= 6 ? 2 : 1;
+      // Shuffle crops with mild preference away from saturated ones
+      const shuffled = [...CROP_ORDER].sort(() => Math.random() - 0.5);
+      // Day 2 keeps at least 1 affordable crop in the order
+      const pick = state.day === 2
+        ? ['lettuce', shuffled.find((c) => c !== 'lettuce' && c !== 'pepper') || 'basil']
+        : shuffled.slice(0, numCrops);
+
+      for (const cropId of pick) {
+        const extra = (state.day >= 3 && state.day < 6 && cropId === 'lettuce') ? 1 : 0;
+        items.push({ cropId, need: qtyBase + extra, got: 0 });
+      }
+    }
+    const bonus = Math.max(15, Math.round((state.dayQuota * 0.34) / 5) * 5);
+    state.chefOrder = { items, bonus, claimed: false };
+  }
+
+  function getSaturationMult(satCount) {
+    if (satCount <= 1) return 1.0;
+    return Math.max(0.28, Math.pow(0.84, satCount - 1));
+  }
+
+  function getCropMarketInfo(cropId) {
+    const marketMult = state.market?.[cropId] ?? 1.0;
+    const satCount = state.saturation?.[cropId] ?? 0;
+    const satMult = getSaturationMult(satCount);
+    const mult = Math.max(0.25, Math.min(1.85, marketMult * satMult));
+
+    let status = 'norm';
+    let label = `${mult.toFixed(2)}×`;
+    let shortTag = `${mult.toFixed(1)}×`;
+
+    if (satCount >= 2 && (satMult <= 0.72 || mult < 0.92)) {
+      status = 'sat';
+      label = `SAT ${mult.toFixed(2)}×`;
+      shortTag = `↓${mult.toFixed(1)}×`;
+    } else if (mult >= 1.4) {
+      status = 'hot';
+      label = `HOT ${mult.toFixed(2)}×`;
+      shortTag = `🔥${mult.toFixed(1)}×`;
+    } else if (mult >= 1.15) {
+      status = 'up';
+      label = `UP ${mult.toFixed(2)}×`;
+      shortTag = `▲${mult.toFixed(1)}×`;
+    } else if (mult <= 0.75) {
+      status = 'low';
+      label = `LOW ${mult.toFixed(2)}×`;
+      shortTag = `▼${mult.toFixed(1)}×`;
+    }
+
+    return { mult, marketMult, satMult, satCount, status, label, shortTag };
+  }
+
+  function advanceChefOrder(cropId, slotEl) {
+    const order = state.chefOrder;
+    if (!order || order.claimed || !order.items.length) return;
+
+    let progressed = false;
+    for (const item of order.items) {
+      if (item.cropId === cropId && item.got < item.need) {
+        item.got++;
+        progressed = true;
+        break;
+      }
+    }
+    if (!progressed) return;
+
+    const allDone = order.items.every((it) => it.got >= it.need);
+    if (allDone && !order.claimed) {
+      order.claimed = true;
+      const bonus = order.bonus;
+      state.cash += bonus;
+      state.dayRevenue += bonus;
+      state.totalRevenue += bonus;
+      updateDebtFromRevenue();
+      sfx.orderComplete();
+      if (slotEl) {
+        const r = slotEl.getBoundingClientRect();
+        spawnPopup(`CHEF ORDER +$${bonus}!`, r.left + r.width / 2, Math.max(60, r.top - 16), 'bonus');
+      }
+      setTicker(`👨‍🍳 Chef's Order complete! Instant bonus +$${bonus} added to cash & quota!`);
+    }
+    renderMarketBar();
+  }
+
+  /* -------------------------------------------------------------------
+     LOCAL STORAGE: BEST STATS & AUTO-SAVE RUN
+     ------------------------------------------------------------------- */
   function loadBest() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(BEST_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         return {
@@ -358,9 +637,184 @@
     if (state.totalHarvests > bestStats.bestHarvests) { bestStats.bestHarvests = state.totalHarvests; changed = true; }
     if (state.totalRevenue > bestStats.bestRevenue) { bestStats.bestRevenue = state.totalRevenue; changed = true; }
     if (changed) {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(bestStats)); } catch (_) {}
+      try { localStorage.setItem(BEST_STORAGE_KEY, JSON.stringify(bestStats)); } catch (_) {}
     }
     updateBestDisplay();
+  }
+
+  function flashSaveIndicator(mode = 'saved') {
+    const el = $('save-indicator');
+    if (!el) return;
+    if (savePulseTimer) clearTimeout(savePulseTimer);
+    if (mode === 'saving') {
+      el.textContent = '● SAVING';
+      el.classList.remove('saved-pulse');
+      el.classList.add('saving');
+    } else if (mode === 'off') {
+      el.textContent = '○ NO SAVE';
+      el.classList.remove('saved-pulse', 'saving');
+    } else {
+      el.textContent = '● SAVED';
+      el.classList.remove('saving');
+      el.classList.add('saved-pulse');
+      savePulseTimer = setTimeout(() => {
+        el.classList.remove('saved-pulse');
+      }, 900);
+    }
+  }
+
+  function saveRun(silent = false) {
+    if (!['playing', 'shop-live', 'shop-between', 'paused'].includes(state.mode)) return false;
+    try {
+      const payload = {
+        version: SAVE_VERSION,
+        savedAt: Date.now(),
+        state
+      };
+      localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+      if (!silent) flashSaveIndicator('saved');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function clearSavedRun() {
+    try { localStorage.removeItem(SAVE_STORAGE_KEY); } catch (_) {}
+    flashSaveIndicator('off');
+    updateTitleSaveBox();
+  }
+
+  function loadSavedRunRaw() {
+    try {
+      const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.state || typeof parsed.state.day !== 'number') return null;
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function hydrateSavedState(saved) {
+    const base = createInitialState(
+      saved.challengesEnabled !== undefined ? !!saved.challengesEnabled : true,
+      !!saved.proMode,
+      !!saved.muted
+    );
+    const merged = {
+      ...base,
+      ...saved,
+      market: { ...base.market, ...(saved.market || {}) },
+      saturation: { ...base.saturation, ...(saved.saturation || {}) },
+      harvestedToday: { ...base.harvestedToday, ...(saved.harvestedToday || {}) },
+      supplies: { ...base.supplies, ...(saved.supplies || {}) },
+      seeds: { ...base.seeds, ...(saved.seeds || {}) },
+      upgrades: { ...base.upgrades, ...(saved.upgrades || {}) },
+      chefOrder: (saved.chefOrder && Array.isArray(saved.chefOrder.items))
+        ? saved.chefOrder
+        : { items: [], bonus: Math.max(15, Math.round((getQuotaForDay(saved.day || 1) * 0.34) / 5) * 5), claimed: false }
+    };
+    // Ensure every bay & slot matches current definitions
+    merged.bays = {};
+    for (const id of BAY_ORDER) {
+      const def = BAYS_DEF[id];
+      const sb = saved.bays?.[id];
+      const bay = createBay(def);
+      if (sb) {
+        bay.unlocked = id === 'tabletop' ? true : !!sb.unlocked;
+        bay.ph = typeof sb.ph === 'number' ? sb.ph : 6.0;
+        bay.ec = typeof sb.ec === 'number' ? sb.ec : 1.2;
+        bay.light = Number.isInteger(sb.light) ? Math.max(0, Math.min(2, sb.light)) : 0;
+        bay.algae = !!sb.algae;
+        bay.scrubHits = Number(sb.scrubHits) || 0;
+        bay.rootRot = !!sb.rootRot;
+        bay.clogged = !!sb.clogged;
+        bay.flushHits = Number(sb.flushHits) || 0;
+        bay.slots = Array.from({ length: def.slots }, (_, idx) => {
+          const ss = sb.slots?.[idx];
+          if (!ss || !ss.cropId || !CROPS[ss.cropId]) return createEmptySlot();
+          return {
+            cropId: ss.cropId,
+            progress: Math.max(0, Math.min(1, Number(ss.progress) || 0)),
+            boltTimer: Math.max(0, Number(ss.boltTimer) || 0),
+            stage: ss.stage || 'seed',
+            health: Math.max(0, Math.min(100, Number(ss.health) || 100))
+          };
+        });
+      }
+      merged.bays[id] = bay;
+    }
+    if (!merged.bays[merged.selectedBay]?.unlocked) merged.selectedBay = 'tabletop';
+    if (!CROPS[merged.selectedSeed]) merged.selectedSeed = 'lettuce';
+    if (!merged.dayQuota || merged.dayQuota < 20) merged.dayQuota = getQuotaForDay(merged.day);
+    return merged;
+  }
+
+  function updateTitleSaveBox() {
+    const box = $('title-save-box');
+    const meta = $('title-save-meta');
+    if (!box || !meta) return;
+    const raw = loadSavedRunRaw();
+    if (!raw) {
+      box.classList.add('hidden');
+      return;
+    }
+    const s = raw.state;
+    const timeStr = s.mode === 'shop-between' ? 'Between Days' : fmtClock(s.timeLeft ?? DAY_DURATION);
+    meta.textContent = `Day ${s.day} • ${fmtMoney(s.cash)} • ${s.totalHarvests || 0} Harvests • ${timeStr}`;
+    box.classList.remove('hidden');
+  }
+
+  function continueSavedRun() {
+    ensureAudio();
+    const raw = loadSavedRunRaw();
+    if (!raw) return;
+    sfx.click();
+    state = hydrateSavedState(raw.state);
+    if (!state.chefOrder?.items?.length) generateChefOrder();
+
+    lastUrgentSecond = -1;
+    hideAllModals();
+    setMobileTab('bays');
+    buildBayCards();
+    renderSupplies();
+    renderSeeds();
+    renderMarketBar();
+    renderGuide();
+    updateBreakerUI();
+    syncTitleToggles();
+    updateHUD();
+    flashSaveIndicator('saved');
+
+    if (state.mode === 'shop-between') {
+      openBetweenDayShop();
+      setTicker(`Welcome back! Ready to start Day ${state.day + 1}?`);
+    } else if (state.mode === 'shop-live') {
+      state.mode = 'playing';
+      openMiddayShop();
+      setTicker(`Resumed Day ${state.day} inside the Midday Shop (${fmtClock(state.timeLeft)} left).`);
+    } else {
+      state.mode = 'playing';
+      setBodyState('state-playing');
+      setTicker(`Welcome back to Day ${state.day}! ${fmtClock(state.timeLeft)} left — Quota ${fmtMoney(state.dayQuota)}.`);
+    }
+  }
+
+  function saveAndQuitToTitle() {
+    ensureAudio();
+    sfx.click();
+    saveRun(false);
+    hideAllModals();
+    state.mode = 'title';
+    setBodyState('state-title');
+    $('modal-title').classList.remove('hidden');
+    syncTitleToggles();
+    updateTitleSaveBox();
+    updateBestDisplay();
+    updateHUD();
+    setTicker('Run saved! Click CONTINUE anytime to jump right back in.');
   }
 
   /* -------------------------------------------------------------------
@@ -439,7 +893,7 @@
     el.style.left = `${clientX}px`;
     el.style.top = `${clientY}px`;
     layer.appendChild(el);
-    setTimeout(() => el.remove(), 1100);
+    setTimeout(() => el.remove(), 1120);
   }
 
   function spawnPopupAtEl(text, el, variant = '') {
@@ -474,7 +928,7 @@
       const dur = Math.max(7.5, overflow / 46 + 4.5);
       el.style.setProperty('--ticker-shift', `${shift}px`);
       el.style.setProperty('--ticker-dur', `${dur.toFixed(2)}s`);
-      void el.offsetWidth; // trigger clean restart
+      void el.offsetWidth;
       el.classList.add('scrolling');
     }
   }
@@ -535,9 +989,13 @@
   }
 
   function stepSimulation(dt) {
-    // Advance day timer (unless frozen via Admin)
     if (!state.freezeTime) {
       state.timeLeft -= dt;
+      const ceilSec = Math.ceil(state.timeLeft);
+      if (ceilSec <= 10 && ceilSec >= 1 && ceilSec !== lastUrgentSecond) {
+        lastUrgentSecond = ceilSec;
+        sfx.tickUrgent(ceilSec);
+      }
       if (state.timeLeft <= 0) {
         state.timeLeft = 0;
         endDay();
@@ -548,24 +1006,24 @@
     const powered = isBayPowered();
     const dosingFactor = Math.max(0.35, 1 - state.upgrades.dosing * 0.30);
     const ledBoost = 1 + state.upgrades.leds * 0.18;
+    const dayDriftScale = 1 + Math.min(1.3, Math.max(0, state.day - 1) * 0.14);
 
-    // Update each unlocked bay
     for (const id of BAY_ORDER) {
       const bay = state.bays[id];
       if (!bay.unlocked) continue;
       const def = BAYS_DEF[id];
-      const activeCount = bay.slots.filter((s) => s.cropId && s.stage !== 'dead').length;
+      const activeSlots = bay.slots.filter((s) => s.cropId && s.stage !== 'dead');
 
-      // Gentle pH & EC drift proportional to active plants
-      if (activeCount > 0) {
-        const driftScale = def.driftMult * dosingFactor * (0.6 + activeCount * 0.12);
-        bay.ph += (0.011 + (bay.algae ? 0.018 : 0)) * driftScale * dt;
-        bay.ec -= (0.016 + (bay.clogged ? 0.018 : 0)) * driftScale * dt;
+      // Weighted pH & EC drift — heavy feeders (Peppers/Strawberries) drain EC faster!
+      if (activeSlots.length > 0) {
+        const ecLoad = activeSlots.reduce((sum, s) => sum + (CROPS[s.cropId]?.ecDrain || 1.0), 0);
+        const driftScale = def.driftMult * dosingFactor * dayDriftScale;
+        bay.ph += (0.011 + activeSlots.length * 0.002 + (bay.algae ? 0.022 : 0)) * driftScale * dt;
+        bay.ec -= (0.007 + ecLoad * 0.0085 + (bay.clogged ? 0.022 : 0)) * driftScale * dt;
         bay.ph = Math.max(4.0, Math.min(8.0, bay.ph));
         bay.ec = Math.max(0.2, Math.min(3.6, bay.ec));
       }
 
-      // Advance crop slots
       for (const slot of bay.slots) {
         if (!slot.cropId || slot.stage === 'dead') continue;
         const crop = CROPS[slot.cropId];
@@ -573,15 +1031,15 @@
 
         if (slot.stage === 'ripe' || slot.stage === 'overgrown') {
           let boltRate = 1.0;
-          if (crop.boltsFastInHigh && bay.light === 2) boltRate *= 1.85;
-          if (bay.rootRot) boltRate *= 1.4;
-          if (!powered) boltRate *= 1.25;
+          if (crop.boltsFastInHigh && bay.light === 2) boltRate *= 1.9;
+          if (bay.rootRot) boltRate *= 1.45;
+          if (!powered) boltRate *= 1.3;
           slot.boltTimer += dt * boltRate;
 
           if (slot.stage === 'ripe' && slot.boltTimer >= crop.boltTime) {
             slot.stage = 'overgrown';
             setTicker(`${crop.name} in ${def.name} bolted! Harvest soon for 40% salvage.`);
-          } else if (slot.stage === 'overgrown' && slot.boltTimer >= crop.boltTime * 2.05) {
+          } else if (slot.stage === 'overgrown' && slot.boltTimer >= crop.boltTime * 2.0) {
             slot.stage = 'dead';
             slot.health = 0;
             setTicker(`${crop.name} in ${def.name} withered! Click slot to clear.`);
@@ -589,26 +1047,24 @@
           continue;
         }
 
-        // Growing phase
         let speed = def.growthMult * ledBoost;
-        speed *= phOk ? 1.12 : 0.62;
-        speed *= ecOk ? 1.12 : 0.62;
-        speed *= lightOk ? 1.12 : (bay.light > crop.light ? 1.04 : 0.78);
-        if (!powered) speed *= 0.25;
-        if (bay.algae) speed *= 0.68;
-        if (bay.clogged) speed *= 0.45;
-        if (bay.rootRot) speed *= 0.35;
+        speed *= phOk ? 1.12 : 0.60;
+        speed *= ecOk ? 1.12 : 0.58;
+        speed *= lightOk ? 1.12 : (bay.light > crop.light ? 1.03 : 0.76);
+        if (!powered) speed *= 0.22;
+        if (bay.algae) speed *= 0.65;
+        if (bay.clogged) speed *= 0.42;
+        if (bay.rootRot) speed *= 0.32;
 
         slot.progress += (dt * speed) / crop.growTime;
 
-        // Health changes
-        let hpDelta = (phOk && ecOk && !bay.rootRot && !bay.algae && powered) ? 2.8 : 0;
-        if (!phOk) hpDelta -= 2.2;
-        if (!ecOk) hpDelta -= 2.2;
-        if (bay.rootRot) hpDelta -= 6.5;
-        if (bay.algae) hpDelta -= 2.4;
-        if (bay.clogged) hpDelta -= 3.2;
-        if (!powered) hpDelta -= 2.8;
+        let hpDelta = (phOk && ecOk && !bay.rootRot && !bay.algae && powered) ? 2.6 : 0;
+        if (!phOk) hpDelta -= 2.4;
+        if (!ecOk) hpDelta -= 2.4;
+        if (bay.rootRot) hpDelta -= 7.0;
+        if (bay.algae) hpDelta -= 2.6;
+        if (bay.clogged) hpDelta -= 3.5;
+        if (!powered) hpDelta -= 3.0;
         slot.health = Math.max(0, Math.min(100, slot.health + hpDelta * dt));
 
         if (slot.health <= 0) {
@@ -618,6 +1074,7 @@
           slot.progress = 1;
           slot.stage = 'ripe';
           slot.boltTimer = 0;
+          sfx.ripeChime();
         } else if (slot.progress >= 0.62) {
           slot.stage = 'growing';
         } else if (slot.progress >= 0.26) {
@@ -628,15 +1085,22 @@
       }
     }
 
-    // Random Challenges
+    // Random Challenges — escalates steadily each day
     if (state.challengesEnabled) {
       const uvFactor = Math.max(0.25, 1 - state.upgrades.uv * 0.35);
-      state.hazardCooldown -= dt * (0.9 + Math.min(0.8, (state.day - 1) * 0.1));
+      state.hazardCooldown -= dt * (0.95 + Math.min(1.25, (state.day - 1) * 0.14));
       if (state.hazardCooldown <= 0) {
         triggerRandomHazard();
-        const baseCd = Math.max(10, 21 - state.day * 1.4);
-        state.hazardCooldown = (baseCd + Math.random() * 8) / uvFactor;
+        const baseCd = Math.max(7.5, 19.5 - state.day * 1.45);
+        state.hazardCooldown = (baseCd + Math.random() * 6.5) / uvFactor;
       }
+    }
+
+    // Periodic background auto-save every 5 seconds
+    autoSaveAccum += dt;
+    if (autoSaveAccum >= 5.0) {
+      autoSaveAccum = 0;
+      saveRun(true);
     }
   }
 
@@ -646,7 +1110,7 @@
     if (!hasPlants && state.day === 1) return;
 
     const roll = Math.random();
-    if (roll < 0.18 && state.powerOn) {
+    if (roll < 0.19 && state.powerOn) {
       triggerHazard('outage');
       return;
     }
@@ -659,6 +1123,7 @@
   function triggerHazard(type, targetBayId = 'random') {
     if (type === 'outage') {
       state.powerOn = false;
+      sfx.breakerOff();
       sfx.hazard();
       if (state.upgrades.battery > 0) {
         setTicker('⚡ Power outage! Backup Battery is holding — flip the Wall Breaker when ready.');
@@ -666,6 +1131,7 @@
         setTicker('⚡ POWER OUTAGE! Flip the Wall Breaker ON (or press B) immediately!');
       }
       updateBreakerUI();
+      saveRun(true);
       return true;
     }
 
@@ -693,6 +1159,7 @@
       setTicker(`🔧 Pump clogged in ${def.name}! Click FLUSH (or the red wrench) 3×!`);
     }
     updateBayUI(bayId);
+    saveRun(true);
     return true;
   }
 
@@ -708,25 +1175,25 @@
       if (state.supplies.phDown <= 0) { setTicker('Out of pH Down! Open 🛒 SHOP to buy more.'); return; }
       state.supplies.phDown--;
       bay.ph = Math.max(4.0, +(bay.ph - 0.5).toFixed(2));
-      sfx.dose();
+      sfx.phDose(false);
       spawnPopupAtEl('pH −0.5', btnEl, 'good');
     } else if (action === 'phUp') {
       if (state.supplies.phUp <= 0) { setTicker('Out of pH Up! Open 🛒 SHOP to buy more.'); return; }
       state.supplies.phUp--;
       bay.ph = Math.min(8.0, +(bay.ph + 0.5).toFixed(2));
-      sfx.dose();
+      sfx.phDose(true);
       spawnPopupAtEl('pH +0.5', btnEl, 'good');
     } else if (action === 'ecDown') {
       if (state.supplies.water <= 0) { setTicker('Out of Fresh Water! Open 🛒 SHOP to buy more.'); return; }
       state.supplies.water--;
       bay.ec = Math.max(0.2, +(bay.ec - 0.4).toFixed(2));
-      sfx.dose();
+      sfx.waterPour();
       spawnPopupAtEl('EC −0.4', btnEl, 'good');
     } else if (action === 'ecUp') {
       if (state.supplies.nutrients <= 0) { setTicker('Out of Nutrients A+B! Open 🛒 SHOP to buy more.'); return; }
       state.supplies.nutrients--;
       bay.ec = Math.min(3.6, +(bay.ec + 0.4).toFixed(2));
-      sfx.dose();
+      sfx.nutrientDose();
       spawnPopupAtEl('EC +0.4', btnEl, 'good');
     } else if (action === 'h2o2') {
       if (state.supplies.h2o2 <= 0) { setTicker('Out of H₂O₂ Tonic! Open 🛒 SHOP to buy more.'); return; }
@@ -738,17 +1205,16 @@
       const fixed = [];
       if (bay.rootRot) { bay.rootRot = false; fixed.push('Root Rot'); }
       if (bay.algae) { bay.algae = false; bay.scrubHits = 0; fixed.push('Algae'); }
-      sfx.fix();
+      sfx.h2o2Fizz();
       spawnPopupAtEl(`CURED ${fixed.join('+')}`, btnEl, 'good');
-      setTicker(`H₂O₂ cleared ${fixed.join(' & ')} in ${BAYS_DEF[bayId].name}!`);
+      setTicker(`H₂O₂ fizzed away ${fixed.join(' & ')} in ${BAYS_DEF[bayId].name}!`);
     } else if (action === 'light') {
       bay.light = (bay.light + 1) % 3;
-      sfx.click();
+      sfx.lightSwitch(bay.light);
       spawnPopupAtEl(`☀ ${LIGHT_NAMES[bay.light]}`, btnEl);
     } else if (action === 'scrub') {
       if (!bay.algae) return;
       bay.scrubHits++;
-      sfx.click();
       if (bay.scrubHits >= 4) {
         bay.algae = false;
         bay.scrubHits = 0;
@@ -756,12 +1222,12 @@
         spawnPopupAtEl('SCRUBBED!', btnEl, 'good');
         setTicker(`Algae scrubbed clean in ${BAYS_DEF[bayId].name}!`);
       } else {
+        sfx.scrub();
         spawnPopupAtEl(`Scrub ${bay.scrubHits}/4`, btnEl);
       }
     } else if (action === 'flush') {
       if (!bay.clogged) return;
       bay.flushHits++;
-      sfx.click();
       if (bay.flushHits >= 3) {
         bay.clogged = false;
         bay.flushHits = 0;
@@ -769,6 +1235,7 @@
         spawnPopupAtEl('UNCLOGGED!', btnEl, 'good');
         setTicker(`Pump unclogged in ${BAYS_DEF[bayId].name}!`);
       } else {
+        sfx.wrench();
         spawnPopupAtEl(`Flush ${bay.flushHits}/3`, btnEl);
       }
     }
@@ -776,6 +1243,7 @@
     selectBay(bayId);
     renderSupplies();
     updateBayUI(bayId);
+    saveRun(true);
   }
 
   function handleSlotClick(bayId, slotIdx, slotEl) {
@@ -806,6 +1274,7 @@
       setTicker(`Planted ${CROPS[seedId].name} in ${def.name}.`);
       renderSeeds();
       updateBayUI(bayId);
+      saveRun(true);
       return;
     }
 
@@ -817,24 +1286,34 @@
       spawnPopupAtEl('CLEARED', slotEl);
       setTicker(`Cleared dead ${oldName} from ${def.name}.`);
       updateBayUI(bayId);
+      saveRun(true);
       return;
     }
 
     // Ripe / Overgrown -> Harvest!
     if (slot.stage === 'ripe' || slot.stage === 'overgrown') {
       const crop = CROPS[slot.cropId];
-      const marketMult = 1 + state.upgrades.market * 0.15;
-      const salvageMult = slot.stage === 'overgrown' ? 0.4 : 1.0;
-      const hpBonus = slot.stage === 'ripe' && slot.health >= 85 ? 1.1 : 1.0;
-      const payout = Math.max(1, Math.round(crop.payout * def.payoutMult * marketMult * salvageMult * hpBonus));
+      const info = getCropMarketInfo(crop.id);
+      const upgradeMarketMult = 1 + state.upgrades.market * 0.15;
+      const wasOvergrown = slot.stage === 'overgrown';
+      const salvageMult = wasOvergrown ? 0.4 : 1.0;
+      const hpBonus = !wasOvergrown && slot.health >= 85 ? 1.1 : 1.0;
+
+      const payout = Math.max(
+        1,
+        Math.round(crop.payout * def.payoutMult * upgradeMarketMult * salvageMult * hpBonus * info.mult)
+      );
 
       state.cash += payout;
       state.dayRevenue += payout;
       state.totalRevenue += payout;
       state.totalHarvests++;
 
-      const paidDebt = updateDebtFromRevenue();
+      // Track oversupply saturation AFTER calculating this harvest's payout
+      state.saturation[crop.id] = Math.min(10, (state.saturation[crop.id] || 0) + 1);
+      state.harvestedToday[crop.id] = (state.harvestedToday[crop.id] || 0) + 1;
 
+      const paidDebt = updateDebtFromRevenue();
       bay.slots[slotIdx] = createEmptySlot();
       sfx.harvest();
 
@@ -845,17 +1324,29 @@
         } else {
           setTicker(`Harvested ${crop.name} for +$${payout} — excess auto-paid $${paidDebt} toward DEBT ($${state.quotaDebt} left).`);
         }
-      } else if (slot.stage === 'overgrown') {
+      } else if (wasOvergrown) {
         spawnPopupAtEl(`+$${payout} (40%)`, slotEl, 'bad');
         setTicker(`Salvaged bolted ${crop.name} for +$${payout}. Harvest ripe crops sooner for full pay!`);
+      } else if (info.status === 'hot') {
+        spawnPopupAtEl(`+$${payout} 🔥HOT!`, slotEl, 'gold');
+        setTicker(`Hot demand! Sold ${crop.name} for +$${payout} (${info.mult.toFixed(2)}× market).`);
+      } else if (info.status === 'sat') {
+        spawnPopupAtEl(`+$${payout} ↓SAT`, slotEl, 'bad');
+        setTicker(`${crop.name} oversupplied (+$${payout}, ${info.mult.toFixed(2)}×). Switch crops so price recovers!`);
       } else {
         spawnPopupAtEl(`+$${payout}`, slotEl, 'gold');
-        setTicker(`Harvested ${crop.name} for +$${payout}!`);
+        setTicker(`Harvested ${crop.name} for +$${payout} (${info.mult.toFixed(2)}×).`);
       }
 
+      // Check Chef's Order bonus progression
+      advanceChefOrder(crop.id, slotEl);
+
       saveBest();
+      renderMarketBar();
+      renderSeeds();
       updateHUD();
       updateBayUI(bayId);
+      saveRun(false);
       return;
     }
 
@@ -881,16 +1372,16 @@
     ensureAudio();
     if (state.mode !== 'playing' && state.mode !== 'shop-live') return;
     if (state.powerOn) {
-      // Allow toggling playfully or leave ON when stable
       state.powerOn = false;
-      sfx.click();
+      sfx.breakerOff();
       setTicker('Breaker flipped OFF — flip it back ON to keep lamps & pumps running!');
     } else {
       state.powerOn = true;
-      sfx.fix();
+      sfx.breakerOn();
       setTicker('⚡ Power restored! Grow lights and pumps are humming again.');
     }
     updateBreakerUI();
+    saveRun(true);
   }
 
   function selectBay(bayId) {
@@ -909,6 +1400,7 @@
     state.selectedSeed = seedId;
     sfx.click();
     renderSeeds();
+    renderGuide();
     if (window.innerWidth <= 820) {
       setTicker(`Selected ${CROPS[seedId].name} (${state.seeds[seedId] || 0}) — switch to BAYS to plant!`);
     }
@@ -919,51 +1411,66 @@
      ------------------------------------------------------------------- */
   function startNewGame() {
     ensureAudio();
-    sfx.click();
+    sfx.marketBell();
     const keepChall = state.challengesEnabled;
     const keepPro = state.proMode;
     const keepMuted = state.muted;
 
     state = createInitialState(keepChall, keepPro, keepMuted);
     state.mode = 'playing';
+    rollMarketDemand(true);
+    generateChefOrder();
+    lastUrgentSecond = -1;
+    autoSaveAccum = 0;
 
     hideAllModals();
     setMobileTab('bays');
     buildBayCards();
     renderSupplies();
     renderSeeds();
+    renderMarketBar();
     renderGuide();
     updateBreakerUI();
     updateHUD();
     setBodyState('state-playing');
-    setTicker(`Day 1 started! Quota: $${state.dayQuota}. You have 1-day GRACE leniency this run. Click an empty pot to plant!`);
+    saveRun(false);
+    setTicker(`Day 1 started! Quota: $${state.dayQuota}. Check the Market Board for HOT crops & Chef's Order!`);
   }
 
   function startNextDay() {
     ensureAudio();
-    sfx.click();
+    sfx.marketBell();
     state.day++;
     state.dayQuota = getQuotaForDay(state.day);
     state.dayRevenue = 0;
     state.dayDebtStart = state.quotaDebt;
     state.timeLeft = DAY_DURATION;
     state.powerOn = true;
-    state.hazardCooldown = Math.max(9, 17 - state.day * 0.9);
+    state.hazardCooldown = Math.max(7.5, 16 - state.day * 0.95);
     state.mode = 'playing';
+    lastUrgentSecond = -1;
+    autoSaveAccum = 0;
+
+    decaySaturationForNewDay();
+    rollMarketDemand(true);
+    generateChefOrder();
 
     hideAllModals();
     setBodyState('state-playing');
     renderSupplies();
     renderSeeds();
+    renderMarketBar();
     renderGuide();
     updateBreakerUI();
     updateHUD();
     for (const id of BAY_ORDER) updateBayUI(id);
+    saveRun(false);
 
+    const hotName = CROPS[state.lastHotCrop]?.name || 'Greens';
     if (state.dayDebtStart > 0) {
-      setTicker(`Day ${state.day} started! Quota $${state.dayQuota} + DEBT $${state.dayDebtStart} = $${state.dayQuota + state.dayDebtStart} target. Excess auto-pays debt!`);
+      setTicker(`Day ${state.day}! Target $${state.dayQuota} + DEBT $${state.dayDebtStart} = $${state.dayQuota + state.dayDebtStart}. 🔥 HOT today: ${hotName}!`);
     } else {
-      setTicker(`Day ${state.day} started! Quota: $${state.dayQuota}. Midday shop markup today is ${getMarkupPercentText()}.`);
+      setTicker(`Day ${state.day}! Quota: $${state.dayQuota} • 🔥 HOT today: ${hotName} • Midday markup: ${getMarkupPercentText()}.`);
     }
   }
 
@@ -972,9 +1479,8 @@
     const shortfall = Math.max(0, required - state.dayRevenue);
 
     if (shortfall === 0) {
-      // Day cleared!
       const surplus = state.dayRevenue - required;
-      const bonus = 10 + Math.round(surplus * 0.35);
+      const bonus = 10 + Math.round(surplus * 0.32);
       state.cash += bonus;
       state.quotaDebt = 0;
       state.dayDebtStart = 0;
@@ -989,12 +1495,12 @@
       sfx.dayWin();
       saveBest();
       openBetweenDayShop();
+      saveRun(false);
       setTicker(`Day ${state.day} cleared! Surplus bonus +$${bonus}. Normal 1× prices in the shop!`);
     } else if (state.leniencyLeft > 0) {
-      // Consume 1-day leniency & carry missed quota forward as debt
       state.leniencyLeft = 0;
       state.quotaDebt = shortfall;
-      state.dayDebtStart = 0; // will load into Day+1
+      state.dayDebtStart = 0;
       state.lastDayResult = {
         type: 'grace',
         day: state.day,
@@ -1006,14 +1512,15 @@
       sfx.grace();
       saveBest();
       openBetweenDayShop();
+      saveRun(false);
       setTicker(`GRACE DAY USED! Short $${shortfall} — carried into Day ${state.day + 1} as DEBT. No leniency left!`);
     } else {
-      // Game Over!
       state.mode = 'gameover';
       hideAllModals();
       setBodyState('state-gameover');
       sfx.lose();
       saveBest();
+      clearSavedRun();
 
       const reason = state.dayDebtStart > 0
         ? `Short $${shortfall} of Day ${state.day}'s $${state.dayQuota} quota + $${state.dayDebtStart} carried debt ($${required} total).`
@@ -1098,7 +1605,7 @@
       const nextBanner = $('shop-next-banner');
 
       if (res.type === 'grace') {
-        $('shop-title').textContent = `GRACE DAY USED!`;
+        $('shop-title').textContent = 'GRACE DAY USED!';
         $('shop-summary').textContent = `Revenue ${fmtMoney(res.revenue)} / ${fmtMoney(res.required)} • Short ${fmtMoney(res.shortfall)} carried as DEBT`;
         nextBanner.classList.add('debt-banner');
         $('shop-next-day').textContent = `Day ${nextDay}`;
@@ -1126,7 +1633,7 @@
     container.innerHTML = '';
     const live = isLiveShop();
 
-    const makeCard = ({ name, tag, desc, basePrice, disabled, btnText, onBuy }) => {
+    const makeCard = ({ name, tag, badgeHtml, desc, basePrice, disabled, btnText, onBuy }) => {
       const price = getEffectivePrice(basePrice);
       const canAfford = !disabled && state.cash >= price;
       const el = document.createElement('div');
@@ -1139,7 +1646,10 @@
       el.innerHTML = `
         <div>
           <div class="shop-item-top">
-            <div class="shop-item-name">${name}</div>
+            <div>
+              <div class="shop-item-name">${name}</div>
+              ${badgeHtml || ''}
+            </div>
             <span class="shop-item-tag">${tag}</span>
           </div>
           <div class="shop-item-desc">${desc}</div>
@@ -1161,6 +1671,7 @@
           renderSupplies();
           renderSeeds();
           updateHUD();
+          saveRun(false);
         });
       }
       container.appendChild(el);
@@ -1185,12 +1696,18 @@
     } else if (shopTab === 'seeds') {
       for (const id of CROP_ORDER) {
         const c = CROPS[id];
+        const info = getCropMarketInfo(id);
+        const estPay = Math.max(1, Math.round(c.payout * info.mult));
+        const badgeHtml = info.status !== 'norm'
+          ? `<span class="shop-demand ${info.status}">${info.label}</span>`
+          : '';
         const rangeInfo = state.proMode
-          ? `${c.note} (Check REF ↗ for pH/EC)`
-          : `pH ${c.ph[0]}–${c.ph[1]} • EC ${c.ec[0]}–${c.ec[1]} • ${LIGHT_NAMES[c.light]} • Pays $${c.payout}`;
+          ? `${c.note} Est. sale ~$${estPay} (Ref ↗ for pH/EC)`
+          : `pH ${c.ph[0]}–${c.ph[1]} • EC ${c.ec[0]}–${c.ec[1]} • ${LIGHT_NAMES[c.light]} • ~$${estPay}`;
         makeCard({
           name: `${c.name} Seeds`,
           tag: `OWN: ${state.seeds[id]}`,
+          badgeHtml,
           desc: rangeInfo,
           basePrice: c.seedPrice,
           disabled: false,
@@ -1284,21 +1801,60 @@
     }
   }
 
+  function renderMarketBar() {
+    const chipsWrap = $('market-chips');
+    const orderPill = $('chef-order-pill');
+    if (!chipsWrap || !orderPill) return;
+
+    chipsWrap.innerHTML = '';
+    for (const id of CROP_ORDER) {
+      const c = CROPS[id];
+      const info = getCropMarketInfo(id);
+      const est = Math.max(1, Math.round(c.payout * info.mult));
+      const chip = document.createElement('span');
+      chip.className = `market-chip ${info.status !== 'norm' ? info.status : ''}`.trim();
+      chip.title = `${c.name}: Base $${c.payout} • Demand ${info.marketMult.toFixed(2)}× • Oversupply ${info.satMult.toFixed(2)}× (${info.satCount} sold) → ~$${est}`;
+      chip.innerHTML = `<span class="mc-dot" style="background:${c.swatch}"></span><span>${c.name.slice(0, 5)}</span><span class="mc-mult">${info.shortTag}</span>`;
+      chipsWrap.appendChild(chip);
+    }
+
+    const order = state.chefOrder;
+    if (!order || !order.items || order.items.length === 0) {
+      orderPill.innerHTML = '<span class="chef-label">CHEF</span><span>—</span>';
+      orderPill.classList.remove('done');
+      return;
+    }
+
+    if (order.claimed) {
+      orderPill.classList.add('done');
+      orderPill.innerHTML = `<span class="chef-label">CHEF</span><span>✓ ORDER COMPLETE</span><span class="order-bonus">+${fmtMoney(order.bonus)}</span>`;
+    } else {
+      orderPill.classList.remove('done');
+      const itemsHtml = order.items.map((it) => {
+        const c = CROPS[it.cropId];
+        const met = it.got >= it.need;
+        return `<span class="order-item ${met ? 'met' : ''}">${it.got}/${it.need} ${c.name.slice(0, 6)}</span>`;
+      }).join('');
+      orderPill.innerHTML = `<span class="chef-label">CHEF</span>${itemsHtml}<span class="order-bonus">+${fmtMoney(order.bonus)}</span>`;
+    }
+  }
+
   function updateHUD() {
     $('hud-day').textContent = `DAY ${state.day}`;
     $('hud-clock').textContent = fmtClock(state.timeLeft);
+    const isUrgent = state.timeLeft <= 10 && (state.mode === 'playing' || state.mode === 'shop-live');
+    $('hud-clock').classList.toggle('urgent', isUrgent);
     $('hud-day-progress').style.width = `${Math.max(0, Math.min(100, (state.timeLeft / DAY_DURATION) * 100))}%`;
+    $('hud-day-progress').classList.toggle('urgent', isUrgent);
     $('hud-cash').textContent = fmtMoney(state.cash);
     $('hud-harvests').textContent = String(state.totalHarvests);
 
-    // Sun warmth glow shifts gently as day progresses
     const sun = $('hud-sun');
     if (sun) {
       const ratio = state.timeLeft / DAY_DURATION;
       sun.style.background = ratio < 0.2 ? '#ff8b4a' : (ratio < 0.45 ? '#ffc145' : '#ffe066');
     }
 
-    // Quota + Debt + Leniency
     const required = state.dayQuota + state.dayDebtStart;
     const pct = required > 0 ? Math.min(100, (state.dayRevenue / required) * 100) : 100;
     const met = state.dayRevenue >= required;
@@ -1324,7 +1880,6 @@
     gracePill.textContent = `GRACE ${state.leniencyLeft}`;
     gracePill.classList.toggle('used', state.leniencyLeft <= 0);
 
-    // Mode pills & buttons
     $('pill-challenges').classList.toggle('hidden', !state.challengesEnabled);
     $('pill-pro').classList.toggle('hidden', !state.proMode);
     $('hud-ref-btn').classList.toggle('pro-glow', state.proMode);
@@ -1337,7 +1892,6 @@
       $('shop-cash').textContent = fmtMoney(state.cash);
     }
 
-    // Sync Admin mode button labels if open
     if (adminOpen) syncAdminButtons();
   }
 
@@ -1391,6 +1945,8 @@
     for (const id of CROP_ORDER) {
       const c = CROPS[id];
       const qty = state.seeds[id] || 0;
+      const info = getCropMarketInfo(id);
+      const multCls = info.status !== 'norm' ? `seed-mult ${info.status}` : 'seed-mult';
       const btn = document.createElement('button');
       btn.className = `seed-btn ${state.selectedSeed === id ? 'active' : ''} ${qty === 0 ? 'zero' : ''}`;
       btn.innerHTML = `
@@ -1399,7 +1955,10 @@
           <span>${c.name}</span>
           <span class="seed-key">[${c.key}]</span>
         </span>
-        <span class="seed-qty">×${qty}</span>
+        <span class="seed-right">
+          <span class="${multCls}">${info.shortTag}</span>
+          <span class="seed-qty">×${qty}</span>
+        </span>
       `;
       btn.addEventListener('click', () => selectSeed(id));
       list.appendChild(btn);
@@ -1431,18 +1990,22 @@
       if (s.cropId && s.stage !== 'dead' && !seen.has(s.cropId)) {
         seen.add(s.cropId);
         const c = CROPS[s.cropId];
+        const info = getCropMarketInfo(s.cropId);
+        const est = Math.max(1, Math.round(c.payout * info.mult));
         lines.push(`
-          <div class="guide-crop-head">${c.name.toUpperCase()} ($${c.payout})</div>
+          <div class="guide-crop-head">${c.name.toUpperCase()} (~$${est})</div>
           <div class="guide-kv"><span>pH ${c.ph[0]}–${c.ph[1]}</span><span>EC ${c.ec[0]}–${c.ec[1]}</span><span>☀ ${LIGHT_NAMES[c.light]}</span></div>
         `);
       }
     }
     if (lines.length === 0) {
       const c = CROPS[state.selectedSeed];
+      const info = getCropMarketInfo(state.selectedSeed);
+      const est = Math.max(1, Math.round(c.payout * info.mult));
       lines.push(`
-        <div class="guide-crop-head">SEED: ${c.name.toUpperCase()}</div>
+        <div class="guide-crop-head">SEED: ${c.name.toUpperCase()} (${info.label})</div>
         <div class="guide-kv"><span>pH ${c.ph[0]}–${c.ph[1]}</span><span>EC ${c.ec[0]}–${c.ec[1]}</span></div>
-        <div class="guide-kv"><span>Light: ${LIGHT_NAMES[c.light]}</span><span>Pays $${c.payout}</span></div>
+        <div class="guide-kv"><span>Light: ${LIGHT_NAMES[c.light]}</span><span>Est. ~$${est}</span></div>
         <div style="font-size:15px;color:#5f4733;padding-top:2px;">${c.note}</div>
       `);
     }
@@ -1615,7 +2178,6 @@
       dom.badge.textContent = 'HEALTHY';
     }
 
-    // Gauges (pH: 4.0..8.0, EC: 0.2..3.6)
     const ranges = getBayIdealRanges(bay);
     const phPct = ((bay.ph - 4.0) / 4.0) * 100;
     const ecPct = ((bay.ec - 0.2) / 3.4) * 100;
@@ -1662,7 +2224,6 @@
       dom.ecConf.style.width = `${eW}%`;
     }
 
-    // Dock buttons
     const lb = dom.dockBtns.light;
     lb.className = `dock-btn ${LIGHT_CLASSES[bay.light]}`;
     lb.textContent = `☀${LIGHT_NAMES[bay.light]}`;
@@ -1686,7 +2247,6 @@
     dom.hotspot.classList.toggle('hidden', !bay.clogged);
     dom.hotspot.textContent = `🔧 FLUSH ${bay.flushHits}/3`;
 
-    // Slot tags
     bay.slots.forEach((slot, i) => {
       const { hit, tag } = dom.slotEls[i];
       hit.classList.toggle('empty-hint', !slot.cropId);
@@ -1715,8 +2275,28 @@
   }
 
   /* -------------------------------------------------------------------
-     PIXEL-ART CANVAS RENDERER
+     PIXEL-ART CANVAS RENDERER (Bays + Animated Sparkling Title)
      ------------------------------------------------------------------- */
+  function drawPixelSparkle(ctx, x, y, phase, color = '#fffce0') {
+    const wave = Math.sin(phase);
+    if (wave < 0.05) return;
+    ctx.fillStyle = color;
+    if (wave > 0.68) {
+      // Bright 5x5 cross sparkle
+      ctx.fillRect(Math.round(x), Math.round(y - 2), 1, 5);
+      ctx.fillRect(Math.round(x - 2), Math.round(y), 5, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
+    } else if (wave > 0.35) {
+      // Medium 3x3 cross sparkle
+      ctx.fillRect(Math.round(x), Math.round(y - 1), 1, 3);
+      ctx.fillRect(Math.round(x - 1), Math.round(y), 3, 1);
+    } else {
+      // Tiny twinkle glint
+      ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
+    }
+  }
+
   function drawBayScene(bayId, t) {
     const dom = bayDomMap[bayId];
     if (!dom || dom.locked || !dom.ctx) return;
@@ -1726,20 +2306,17 @@
     const bay = state.bays[bayId];
     const powered = isBayPowered();
 
-    // Backdrop greenhouse pane
     const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
     skyGrad.addColorStop(0, powered ? '#d7f0dd' : '#586d78');
     skyGrad.addColorStop(1, powered ? '#a7cfa9' : '#35434c');
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle glass mullions
     ctx.fillStyle = 'rgba(72, 95, 76, 0.16)';
     ctx.fillRect(W * 0.33, 0, 4, H);
     ctx.fillRect(W * 0.66, 0, 4, H);
     ctx.fillRect(0, H * 0.38, W, 3);
 
-    // Overhead LED Light Strip
     if (bayId !== 'wall') {
       const lampColors = ['#e8dfb5', '#ffe17a', '#ffbe4f'];
       ctx.fillStyle = '#3b2c22';
@@ -1759,55 +2336,44 @@
       }
     }
 
-    // Water color (affected by Algae / Root Rot)
     const waterColor = bay.algae ? '#5a9442' : (bay.rootRot ? '#6e523a' : '#3fa5cc');
     const waterTop = bay.algae ? '#88c456' : (bay.rootRot ? '#8f7254' : '#7ad6f2');
     const positions = getSlotPositions(bayId);
 
-    // Bay-specific tank/frame geometry
     if (bayId === 'tabletop') {
-      // Wooden bench legs
       ctx.fillStyle = '#6c4228';
       ctx.fillRect(24, 118, 12, 30);
       ctx.fillRect(W - 36, 118, 12, 30);
-      // Tabletop reservoir
       ctx.fillStyle = '#f2ede0';
       ctx.fillRect(16, 94, W - 32, 26);
-      ctx.fillStyle = '#3b2618';
       ctx.strokeStyle = '#3b2618';
       ctx.lineWidth = 3;
       ctx.strokeRect(16, 94, W - 32, 26);
-      // Water window
       ctx.fillStyle = waterColor;
       ctx.fillRect(24, 102, W - 48, 12);
       ctx.fillStyle = waterTop;
       ctx.fillRect(24, 102, W - 48, 3);
-      // Wooden rim
       ctx.fillStyle = '#8b5734';
       ctx.fillRect(10, 118, W - 20, 8);
     } else if (bayId === 'dwc') {
-      // Deep water culture clear tub
       ctx.fillStyle = '#3a342e';
       ctx.fillRect(14, 92, W - 28, 44);
       ctx.fillStyle = waterColor;
       ctx.fillRect(18, 96, W - 36, 36);
       ctx.fillStyle = waterTop;
       ctx.fillRect(18, 96, W - 36, 4);
-      // Air stone bubbles
       ctx.fillStyle = 'rgba(235, 252, 255, 0.72)';
       for (let i = 0; i < 10; i++) {
         const bx = 36 + i * 26 + Math.sin(t * 2 + i) * 3;
         const by = 128 - ((t * 26 + i * 11) % 30);
         ctx.fillRect(bx, by, 3, 3);
       }
-      // Raft lid
       ctx.fillStyle = '#f0ebe0';
       ctx.fillRect(12, 86, W - 24, 10);
       ctx.strokeStyle = '#3b2618';
       ctx.lineWidth = 2;
       ctx.strokeRect(12, 86, W - 24, 10);
     } else if (bayId === 'nft') {
-      // Sloped white PVC channel
       ctx.fillStyle = '#5c4b3b';
       ctx.fillRect(16, 86, 10, 56);
       ctx.fillRect(W - 26, 104, 10, 38);
@@ -1822,7 +2388,6 @@
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#3a2b1d';
       ctx.stroke();
-      // Flowing nutrient strip
       ctx.beginPath();
       ctx.moveTo(14, 78);
       ctx.lineTo(W - 14, 98);
@@ -1831,18 +2396,15 @@
       ctx.closePath();
       ctx.fillStyle = waterColor;
       ctx.fill();
-      // Little flowing shimmer dots
       ctx.fillStyle = waterTop;
       for (let i = 0; i < 7; i++) {
-        const f = ((t * 0.45 + i / 7) % 1);
+        const f = (t * 0.45 + i / 7) % 1;
         ctx.fillRect(18 + f * (W - 44), 79 + f * 20, 6, 2);
       }
     } else if (bayId === 'wall') {
-      // Vertical rack frame
       ctx.fillStyle = '#4e392a';
       ctx.fillRect(28, 10, 8, H - 18);
       ctx.fillRect(W - 36, 10, 8, H - 18);
-      // Two horizontal planter troughs
       for (const ry of [56, 114]) {
         ctx.fillStyle = powered ? '#ffe07a' : '#4a4742';
         ctx.fillRect(36, ry - 44, W - 72, 3);
@@ -1856,7 +2418,6 @@
       }
     }
 
-    // Draw pots, roots, and pixel-art crops
     positions.forEach((pos, idx) => {
       const slot = bay.slots[idx];
       const cx = Math.round(pos.x * W);
@@ -1864,7 +2425,6 @@
         ? (idx < 3 ? 56 : 114)
         : (bayId === 'nft' ? Math.round(68 + pos.x * 20) : (bayId === 'dwc' ? 86 : 94));
 
-      // Submerged roots (visible on DWC)
       if (bayId === 'dwc' && slot.cropId && slot.stage !== 'empty') {
         ctx.fillStyle = bay.rootRot ? '#573620' : '#f7f2e1';
         const rLen = 8 + Math.min(24, Math.round(slot.progress * 22));
@@ -1873,7 +2433,6 @@
         }
       }
 
-      // Black net cup pot
       ctx.fillStyle = '#2d2926';
       ctx.fillRect(cx - 12, potY - 2, 24, 10);
       ctx.fillStyle = '#47423e';
@@ -1882,7 +2441,6 @@
       if (slot.cropId) drawCropSprite(ctx, cx, potY - 4, slot, t, idx);
     });
 
-    // Algae surface blobs
     if (bay.algae) {
       ctx.fillStyle = 'rgba(84, 168, 42, 0.55)';
       for (let i = 0; i < 6; i++) {
@@ -1892,7 +2450,6 @@
       }
     }
 
-    // Power outage dim veil
     if (!powered) {
       ctx.fillStyle = 'rgba(18, 28, 52, 0.34)';
       ctx.fillRect(0, 0, W, H);
@@ -1932,11 +2489,9 @@
     const darkCol = slot.stage === 'overgrown' ? '#8c761f' : crop.accent;
     const h = Math.round(24 * scale);
 
-    // Stem / body
     ctx.fillStyle = darkCol;
     ctx.fillRect(cx - 2, baseY - Math.round(h * 0.7), 5, Math.round(h * 0.7));
 
-    // Canopy
     ctx.fillStyle = darkCol;
     ctx.fillRect(cx - Math.round(13 * scale) + sway, baseY - h, Math.round(26 * scale), Math.round(15 * scale));
     ctx.fillStyle = leafCol;
@@ -1944,7 +2499,6 @@
     ctx.fillStyle = '#c8f29e';
     ctx.fillRect(cx - 6 + sway, baseY - h - 2, 5, 3);
 
-    // Crop-specific fruit / flower flair when ripe or overgrown
     if (slot.stage === 'ripe' || slot.stage === 'overgrown') {
       if (slot.cropId === 'strawberry') {
         ctx.fillStyle = '#e83e3a';
@@ -1957,57 +2511,199 @@
         ctx.fillRect(cx + 3 + sway, baseY - 12, 6, 8);
       }
       if (slot.stage === 'overgrown') {
-        // Tall bolt stalk
         ctx.fillStyle = '#ffe159';
         ctx.fillRect(cx - 1 + sway, baseY - h - 18, 3, 15);
         ctx.fillRect(cx - 4 + sway, baseY - h - 22, 9, 5);
-      } else if (Math.sin(t * 7 + seedOffset) > 0.15) {
-        // Sparkle pixels on ripe harvestable crop!
-        ctx.fillStyle = '#fff9c4';
-        ctx.fillRect(cx - 12, baseY - h - 8, 3, 3);
-        ctx.fillRect(cx + 10, baseY - h - 3, 3, 3);
-        ctx.fillRect(cx, baseY - h - 12, 3, 3);
+      } else {
+        drawPixelSparkle(ctx, cx - 12, baseY - h - 6, t * 5.2 + seedOffset * 1.7);
+        drawPixelSparkle(ctx, cx + 12, baseY - h - 2, t * 4.4 + seedOffset * 2.9 + 1.2);
+        drawPixelSparkle(ctx, cx + 1, baseY - h - 12, t * 6.0 + seedOffset * 0.9 + 2.4);
       }
     }
   }
 
-  function drawTitleArt() {
+  /* Animated Sparkling Title Screen Diorama (240x72) */
+  function drawTitleArt(t) {
     const c = $('title-art');
     if (!c) return;
     const ctx = c.getContext('2d');
-    const W = c.width, H = c.height;
-    ctx.clearRect(0, 0, W, H);
-    // Wooden frame
-    ctx.fillStyle = '#73482b';
-    ctx.fillRect(0, 38, W, 14);
-    ctx.fillStyle = '#472b19';
-    ctx.fillRect(0, 37, W, 2);
-    // White hydro trough
-    ctx.fillStyle = '#f2ebda';
-    ctx.fillRect(14, 28, W - 28, 12);
-    ctx.fillStyle = '#41a6cc';
-    ctx.fillRect(18, 32, W - 36, 5);
-    ctx.fillStyle = '#8be0f7';
-    ctx.fillRect(18, 32, W - 36, 2);
-    // Overhead LED bar
-    ctx.fillStyle = '#3b2c22';
-    ctx.fillRect(22, 2, W - 44, 4);
-    ctx.fillStyle = '#ffe378';
-    ctx.fillRect(26, 6, W - 52, 2);
-    ctx.fillStyle = 'rgba(255, 240, 155, 0.22)';
-    ctx.fillRect(26, 8, W - 52, 20);
-    // 4 cute crops
-    const colors = ['#8ed968', '#3b8c52', '#e34e49', '#f29a2e'];
-    [32, 64, 96, 128].forEach((x, i) => {
-      ctx.fillStyle = '#2d2926';
-      ctx.fillRect(x - 6, 26, 12, 4);
-      ctx.fillStyle = '#4f9937';
-      ctx.fillRect(x - 7, 16, 14, 10);
-      ctx.fillStyle = colors[i];
-      ctx.fillRect(x - 5, 13, 10, 8);
-      ctx.fillStyle = '#d4f7b0';
-      ctx.fillRect(x - 3, 14, 3, 2);
+    const W = c.width; // 240
+    const H = c.height; // 72
+
+    // Sunlit glasshouse gradient sky
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#c8f0d8');
+    bg.addColorStop(0.65, '#9ed1b0');
+    bg.addColorStop(1, '#79a88b');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle glasshouse window mullions
+    ctx.fillStyle = 'rgba(56, 88, 66, 0.22)';
+    ctx.fillRect(59, 0, 2, H);
+    ctx.fillRect(119, 0, 2, H);
+    ctx.fillRect(179, 0, 2, H);
+    ctx.fillRect(0, 24, W, 2);
+
+    // Shifting diagonal sunbeams
+    const beamOffset = Math.sin(t * 0.55) * 8;
+    ctx.fillStyle = 'rgba(255, 250, 200, 0.24)';
+    ctx.beginPath();
+    ctx.moveTo(22 + beamOffset, 0);
+    ctx.lineTo(66 + beamOffset, 0);
+    ctx.lineTo(40 + beamOffset, H);
+    ctx.lineTo(-4 + beamOffset, H);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(132 - beamOffset * 0.6, 0);
+    ctx.lineTo(176 - beamOffset * 0.6, 0);
+    ctx.lineTo(148 - beamOffset * 0.6, H);
+    ctx.lineTo(104 - beamOffset * 0.6, H);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cozy swaying hanging vines in corners
+    const vineSway = Math.round(Math.sin(t * 1.4) * 1.2);
+    ctx.fillStyle = '#3b6e34';
+    ctx.fillRect(8, 0, 2, 12);
+    ctx.fillRect(8 + vineSway, 12, 2, 10);
+    ctx.fillStyle = '#5da14e';
+    ctx.fillRect(5, 7, 4, 3);
+    ctx.fillRect(10 + vineSway, 14, 4, 3);
+    ctx.fillRect(6 + vineSway, 19, 3, 3);
+
+    ctx.fillStyle = '#3b6e34';
+    ctx.fillRect(228, 0, 2, 14);
+    ctx.fillRect(228 - vineSway, 14, 2, 9);
+    ctx.fillStyle = '#5da14e';
+    ctx.fillRect(224, 9, 4, 3);
+    ctx.fillRect(230 - vineSway, 16, 4, 3);
+    ctx.fillRect(226 - vineSway, 21, 3, 3);
+
+    // Overhead LED grow light bar + pulsing warm cone
+    const pulse = 0.16 + Math.sin(t * 2.2) * 0.04;
+    ctx.fillStyle = `rgba(255, 240, 148, ${pulse.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(30, 8);
+    ctx.lineTo(210, 8);
+    ctx.lineTo(234, 52);
+    ctx.lineTo(6, 52);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#382619';
+    ctx.fillRect(26, 2, 188, 5);
+    ctx.fillStyle = '#ffe97a';
+    ctx.fillRect(30, 6, 180, 2);
+
+    // Wooden bench top & frame
+    ctx.fillStyle = '#472a18';
+    ctx.fillRect(0, 56, W, 16);
+    ctx.fillStyle = '#855331';
+    ctx.fillRect(0, 57, W, 11);
+    ctx.fillStyle = '#a36b43';
+    ctx.fillRect(0, 57, W, 2);
+
+    // White hydroponic reservoir trough
+    ctx.fillStyle = '#2d1c11';
+    ctx.fillRect(14, 44, 212, 15);
+    ctx.fillStyle = '#f4eee0';
+    ctx.fillRect(16, 45, 208, 12);
+
+    // Animated nutrient water window + bubbles
+    ctx.fillStyle = '#359ec4';
+    ctx.fillRect(20, 49, 200, 6);
+    ctx.fillStyle = '#84e3f7';
+    for (let sx = 0; sx < 10; sx++) {
+      const wx = 22 + ((sx * 22 + t * 18) % 192);
+      ctx.fillRect(Math.round(wx), 49, 8, 2);
+    }
+    ctx.fillStyle = 'rgba(235, 253, 255, 0.85)';
+    for (let b = 0; b < 9; b++) {
+      const bx = 28 + b * 22 + Math.sin(t * 2.5 + b) * 2;
+      const by = 54 - ((t * 11 + b * 5) % 5);
+      ctx.fillRect(Math.round(bx), Math.round(by), 1, 1);
+    }
+
+    // 5 lush animated sparkling pixel vegetables
+    const crops = [
+      { x: 36,  id: 'lettuce',    swatch: '#8ed968', accent: '#4d962f' },
+      { x: 78,  id: 'spinach',    swatch: '#419e5a', accent: '#235e33' },
+      { x: 120, id: 'basil',      swatch: '#6bd151', accent: '#367c24' },
+      { x: 162, id: 'strawberry', swatch: '#5aa843', accent: '#2e6b20' },
+      { x: 204, id: 'pepper',     swatch: '#57a841', accent: '#2b661d' }
+    ];
+
+    crops.forEach((v, i) => {
+      const bob = Math.round(Math.sin(t * 2.6 + i * 1.1) * 0.8);
+      const sway = Math.round(Math.sin(t * 1.9 + i * 1.5) * 0.9);
+      const px = v.x;
+
+      // Net cup pot
+      ctx.fillStyle = '#2d2825';
+      ctx.fillRect(px - 9, 43, 18, 4);
+      ctx.fillStyle = '#4f4944';
+      ctx.fillRect(px - 10, 41, 20, 3);
+
+      // Foliage silhouette
+      const base = 41 + bob;
+      ctx.fillStyle = v.accent;
+      ctx.fillRect(px - 10 + sway, base - 13, 20, 12);
+      ctx.fillStyle = v.swatch;
+      ctx.fillRect(px - 8 + sway, base - 16, 16, 11);
+      ctx.fillRect(px - 12 + sway, base - 10, 24, 6);
+      // Leaf highlight
+      ctx.fillStyle = '#d3f7a6';
+      ctx.fillRect(px - 5 + sway, base - 14, 4, 2);
+      ctx.fillRect(px + 2 + sway, base - 11, 3, 2);
+
+      // Unique ripe crop touches
+      if (v.id === 'lettuce') {
+        ctx.fillStyle = '#c4f584';
+        ctx.fillRect(px - 4 + sway, base - 17, 8, 3);
+      } else if (v.id === 'spinach') {
+        ctx.fillStyle = '#2e7540';
+        ctx.fillRect(px - 11 + sway, base - 15, 5, 5);
+        ctx.fillRect(px + 7 + sway, base - 14, 5, 5);
+      } else if (v.id === 'basil') {
+        ctx.fillStyle = '#9ef078';
+        ctx.fillRect(px - 3 + sway, base - 20, 6, 4);
+        ctx.fillStyle = '#6bd151';
+        ctx.fillRect(px - 7 + sway, base - 18, 4, 3);
+        ctx.fillRect(px + 3 + sway, base - 18, 4, 3);
+      } else if (v.id === 'strawberry') {
+        ctx.fillStyle = '#ed403c';
+        ctx.fillRect(px - 7 + sway, base - 10, 4, 5);
+        ctx.fillRect(px + 3 + sway, base - 8, 4, 5);
+        ctx.fillRect(px - 1 + sway, base - 14, 4, 5);
+        ctx.fillStyle = '#ffd1cd';
+        ctx.fillRect(px - 6 + sway, base - 9, 1, 1);
+        ctx.fillRect(px + 4 + sway, base - 7, 1, 1);
+      } else if (v.id === 'pepper') {
+        ctx.fillStyle = '#ff9824';
+        ctx.fillRect(px - 8 + sway, base - 12, 5, 7);
+        ctx.fillRect(px + 3 + sway, base - 11, 5, 7);
+        ctx.fillStyle = '#ffe275';
+        ctx.fillRect(px - 7 + sway, base - 11, 1, 3);
+        ctx.fillRect(px + 4 + sway, base - 10, 1, 3);
+      }
+
+      // Staggered sparkling stars twinkling above & around every veggie!
+      drawPixelSparkle(ctx, px - 10, base - 19, t * 4.8 + i * 1.4, '#fffce0');
+      drawPixelSparkle(ctx, px + 11, base - 14, t * 3.9 + i * 2.1 + 1.1, '#ffe97a');
+      drawPixelSparkle(ctx, px + 1,  base - 23, t * 5.6 + i * 0.9 + 2.5, '#ffffff');
     });
+
+    // Floating golden sunlit pollen motes
+    for (const m of TITLE_POLLEN) {
+      const y = (H - ((m.y + t * m.speed) % H));
+      const x = m.x + Math.sin(t * m.drift + m.phase) * 4;
+      const a = 0.35 + 0.45 * Math.sin(t * 2.8 + m.phase);
+      ctx.fillStyle = `rgba(255, 248, 185, ${a.toFixed(2)})`;
+      ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
+    }
   }
 
   /* -------------------------------------------------------------------
@@ -2037,7 +2733,6 @@
         adminTapCount = 0;
       }
       if (adminTapCount >= 3) {
-        // 3 clicks completed — hold to unlock Admin Console!
         leaf.classList.add('holding');
         adminHoldTimer = setTimeout(() => {
           clearHold();
@@ -2052,7 +2747,6 @@
     leaf.addEventListener('pointerup', () => {
       const now = Date.now();
       if (adminHoldTimer) {
-        // Released too early before completing hold
         clearHold();
         adminTapCount = 0;
         return;
@@ -2096,7 +2790,10 @@
       renderShopHeader();
       renderShopItems();
     }
+    renderMarketBar();
+    renderSeeds();
     updateHUD();
+    saveRun(true);
   }
 
   function bindAdminControls() {
@@ -2154,6 +2851,8 @@
       const d = Math.max(1, Math.floor(Number($('admin-day-input').value) || 1));
       state.day = d;
       state.dayQuota = getQuotaForDay(d);
+      generateChefOrder();
+      renderMarketBar();
       updateHUD();
       if (!$('modal-shop').classList.contains('hidden')) { renderShopHeader(); renderShopItems(); }
       adminLog(`Jumped to Day ${d} (Quota ${fmtMoney(state.dayQuota)}, Midday markup ${getMarkupPercentText()}).`);
@@ -2161,12 +2860,14 @@
 
     $('admin-time-plus').addEventListener('click', () => {
       state.timeLeft = Math.min(300, state.timeLeft + 15);
+      lastUrgentSecond = -1;
       updateHUD();
       adminLog(`Added +15s → Clock: ${fmtClock(state.timeLeft)}.`);
     });
 
     $('admin-time-minus').addEventListener('click', () => {
       state.timeLeft = Math.max(1, state.timeLeft - 15);
+      lastUrgentSecond = -1;
       updateHUD();
       adminLog(`Subtracted −15s → Clock: ${fmtClock(state.timeLeft)}.`);
     });
@@ -2201,6 +2902,11 @@
       for (const id of BAY_ORDER) updateBayUI(id);
       updateHUD();
       adminLog(`Pro Mode ${state.proMode ? 'ON' : 'OFF'}.`);
+    });
+
+    $('admin-clear-save').addEventListener('click', () => {
+      clearSavedRun();
+      adminLog('Cleared auto-saved run from localStorage.');
     });
 
     $('admin-restock-supplies').addEventListener('click', () => {
@@ -2244,6 +2950,7 @@
         }
         updateBayUI(id);
       }
+      sfx.ripeChime();
       adminLog(`Instantly ripened ${count} planted crop(s)!`);
     });
 
@@ -2282,6 +2989,42 @@
       adminLog(`Cleared ${cleared} dead pot(s).`);
     });
 
+    $('admin-cycle-market').addEventListener('click', () => {
+      rollMarketDemand(false);
+      sfx.marketBell();
+      renderMarketBar();
+      renderSeeds();
+      if (!$('modal-shop').classList.contains('hidden')) renderShopItems();
+      adminLog(`Rerolled Market Demand — HOT crop: ${CROPS[state.lastHotCrop].name}!`);
+    });
+
+    $('admin-reset-saturation').addEventListener('click', () => {
+      state.saturation = createDefaultCounts();
+      state.harvestedToday = createDefaultCounts();
+      renderMarketBar();
+      renderSeeds();
+      if (!$('modal-shop').classList.contains('hidden')) renderShopItems();
+      adminLog('Reset oversupply saturation on all crops to 0.');
+    });
+
+    $('admin-complete-order').addEventListener('click', () => {
+      if (!state.chefOrder?.items?.length) generateChefOrder();
+      for (const it of state.chefOrder.items) it.got = it.need;
+      if (!state.chefOrder.claimed) {
+        state.chefOrder.claimed = true;
+        state.cash += state.chefOrder.bonus;
+        state.dayRevenue += state.chefOrder.bonus;
+        state.totalRevenue += state.chefOrder.bonus;
+        updateDebtFromRevenue();
+        sfx.orderComplete();
+        adminLog(`Completed Chef's Order! Awarded +${fmtMoney(state.chefOrder.bonus)}.`);
+      } else {
+        adminLog('Chef\'s Order already completed for today.');
+      }
+      renderMarketBar();
+      updateHUD();
+    });
+
     const getBayTarget = () => $('admin-bay-select').value;
     $('admin-trig-algae').addEventListener('click', () => {
       triggerHazard('algae', getBayTarget());
@@ -2301,6 +3044,7 @@
     });
     $('admin-restore-power').addEventListener('click', () => {
       state.powerOn = true;
+      sfx.breakerOn();
       updateBreakerUI();
       adminLog('Power restored (breaker ON).');
     });
@@ -2339,6 +3083,7 @@
     ensureAudio();
     if (state.mode === 'playing') {
       state.mode = 'paused';
+      saveRun(false);
       $('modal-pause').classList.remove('hidden');
       setBodyState('state-paused');
       updateHUD();
@@ -2351,7 +3096,7 @@
   }
 
   function bindGlobalEvents() {
-    // Title screen toggles & start
+    // Title screen toggles, start & auto-save resume
     $('toggle-challenges').addEventListener('click', () => {
       ensureAudio(); sfx.click();
       state.challengesEnabled = !state.challengesEnabled;
@@ -2363,6 +3108,12 @@
       syncTitleToggles();
     });
     $('btn-start').addEventListener('click', startNewGame);
+    $('btn-continue-save').addEventListener('click', continueSavedRun);
+    $('btn-delete-save').addEventListener('click', () => {
+      ensureAudio(); sfx.click();
+      clearSavedRun();
+      setTicker('Deleted saved run.');
+    });
 
     // HUD controls
     $('btn-open-shop').addEventListener('click', openMiddayShop);
@@ -2374,9 +3125,11 @@
       ensureAudio();
       state.muted = !state.muted;
       updateHUD();
+      saveRun(true);
     });
     $('btn-pause').addEventListener('click', togglePause);
     $('btn-resume').addEventListener('click', togglePause);
+    $('btn-save-quit').addEventListener('click', saveAndQuitToTitle);
     $('btn-restart-pause').addEventListener('click', startNewGame);
 
     $('btn-breaker').addEventListener('click', flipBreaker);
@@ -2396,6 +3149,7 @@
       state.mode = 'title';
       setBodyState('state-title');
       $('modal-title').classList.remove('hidden');
+      updateTitleSaveBox();
       updateHUD();
     });
 
@@ -2431,6 +3185,7 @@
       if (key === 'm') {
         state.muted = !state.muted;
         updateHUD();
+        saveRun(true);
       } else if (key === 'p') {
         togglePause();
       } else if (key === 'b' && (state.mode === 'playing' || state.mode === 'shop-live')) {
@@ -2442,7 +3197,14 @@
       }
     });
 
-    // Recompute ticker scroll smoothly on resize / rotate
+    // Save automatically on tab switch / mobile background / close
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) saveRun(true);
+    });
+    window.addEventListener('pagehide', () => saveRun(true));
+    window.addEventListener('beforeunload', () => saveRun(true));
+
+    // Recompute ticker scroll cleanly on resize / rotate
     let resizeTimer = null;
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimer);
@@ -2467,6 +3229,11 @@
       }
     }
 
+    // Animate title screen sparkling diorama continuously while visible
+    if (!$('modal-title')?.classList.contains('hidden')) {
+      drawTitleArt(animClock);
+    }
+
     // Smooth 10Hz UI sync (HUD, gauges, slot tags) + live canvas animations
     uiTickAccum += rawDt;
     if (uiTickAccum >= 0.1) {
@@ -2488,17 +3255,22 @@
      BOOT
      ------------------------------------------------------------------- */
   function init() {
-    drawTitleArt();
+    rollMarketDemand(true);
+    generateChefOrder();
+    drawTitleArt(0);
     syncTitleToggles();
     buildBayCards();
     renderSupplies();
     renderSeeds();
+    renderMarketBar();
     renderGuide();
     updateBreakerUI();
     updateBestDisplay();
+    updateTitleSaveBox();
+    flashSaveIndicator(loadSavedRunRaw() ? 'saved' : 'off');
     updateHUD();
     bindGlobalEvents();
-    setTicker('Welcome to Grow It! Garden! Click START DAY 1 to begin growing.');
+    setTicker('Welcome to Grow It! Garden! Watch the Market Board & click START DAY 1 to begin.');
     requestAnimationFrame(gameLoop);
   }
 

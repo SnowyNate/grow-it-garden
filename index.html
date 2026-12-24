@@ -15,6 +15,7 @@
     <div class="sunbeam beam-1"></div>
     <div class="sunbeam beam-2"></div>
     <div class="window-frame"></div>
+    <div class="hanging-vines"></div>
     <div class="rafter-top"></div>
     <div class="floor-tile"></div>
   </div>
@@ -48,12 +49,12 @@
       <div class="hud-group hud-quota">
         <div class="quota-top">
           <div class="quota-labels">
-            <span class="quota-label">QUOTA <span id="hud-quota-text">$0 / $45</span></span>
-            <span id="hud-quota-status" class="quota-status hidden">✓ MET!</span>
+            <span class="quota-label">QUOTA <strong id="hud-quota-text">$0 / $50</strong></span>
+            <span id="hud-quota-status" class="quota-status hidden">✓ MET</span>
             <span id="hud-debt-badge" class="debt-badge hidden" title="Missed quota owed — excess earnings auto-pay this debt">DEBT $0</span>
             <span id="hud-leniency-pill" class="leniency-pill" title="1-day quota leniency remaining this run">GRACE 1</span>
           </div>
-          <span class="cash-pill" title="Available Cash">💰 <strong id="hud-cash">$20</strong></span>
+          <span class="cash-pill" title="Available Cash"><span class="coin-dot" aria-hidden="true"></span><strong id="hud-cash">$20</strong></span>
         </div>
         <div class="quota-track">
           <div id="hud-quota-fill" class="quota-fill"></div>
@@ -65,13 +66,26 @@
           <span id="pill-challenges" class="mode-pill">CHALL</span>
           <span id="pill-pro" class="mode-pill hidden">PRO</span>
         </div>
-        <button id="btn-open-shop" class="px-btn btn-amber btn-sm" title="Open live Shop (0.25× slow-mo, +25% to 2× markup)">🛒 SHOP</button>
+        <button id="btn-open-shop" class="px-btn btn-amber btn-sm" title="Open live Shop (S) — 0.25× slow-mo, +25% to 2× markup">🛒 SHOP</button>
         <a href="reference.html" target="_blank" rel="noopener" id="hud-ref-btn" class="px-btn btn-cream btn-sm" title="Open Hydroponic Reference Sheet in a new tab">REF ↗</a>
         <button id="btn-mute" class="px-btn btn-wood btn-sm" title="Toggle Sound (M)" aria-label="Toggle Sound">🔊</button>
         <button id="btn-pause" class="px-btn btn-wood btn-sm" title="Pause Game (P)" aria-label="Pause Game">⏸</button>
         <button id="btn-help-hud" class="px-btn btn-wood btn-sm" title="How to Play" aria-label="How to Play">?</button>
       </div>
     </header>
+
+    <!-- MARKET DEMAND & CHEF'S ORDER STRIP -->
+    <div id="market-bar" class="market-bar" aria-label="Daily Market Demand and Chef Order">
+      <div class="market-left">
+        <span class="market-title">MARKET</span>
+        <div id="market-chips" class="market-chips">
+          <!-- Populated by JS -->
+        </div>
+      </div>
+      <div id="chef-order-pill" class="chef-order-pill" title="Harvest the requested crops today for an instant cash bonus">
+        <!-- Populated by JS -->
+      </div>
+    </div>
 
     <!-- MAIN GREENHOUSE WORKSPACE -->
     <main class="workspace">
@@ -106,7 +120,7 @@
         <div id="supply-card" class="wall-card supply-card" data-mobile-panel="supplies">
           <div class="wall-card-title">
             <span>SUPPLIES</span>
-            <span class="micro-hint">Use 🛒 SHOP to refill</span>
+            <span class="micro-hint">Shop (S) to refill</span>
           </div>
           <div id="supply-list" class="supply-list">
             <!-- Populated by JS -->
@@ -117,7 +131,7 @@
         <div id="seed-card" class="wall-card seed-card" data-mobile-panel="seeds">
           <div class="wall-card-title">
             <span>SEEDS</span>
-            <span class="micro-hint">Click slot to plant</span>
+            <span class="micro-hint">Live demand ×</span>
           </div>
           <div id="seed-list" class="seed-list">
             <!-- Populated by JS -->
@@ -143,6 +157,7 @@
       <div id="ticker-viewport" class="ticker-viewport">
         <div id="ticker-text" class="ticker-text">Welcome to Grow It! Garden! Select a seed and click an empty slot to plant.</div>
       </div>
+      <span id="save-indicator" class="save-indicator" aria-live="polite">● SAVED</span>
       <div class="ticker-stats">
         <span>HARVESTED: <strong id="hud-harvests">0</strong></span>
         <span>BEST: <strong id="hud-best">Day 0</strong></span>
@@ -177,10 +192,24 @@
   <div id="modal-title" class="modal-backdrop">
     <div class="modal-panel title-panel">
       <div class="title-canvas-wrap">
-        <canvas id="title-art" width="160" height="52"></canvas>
+        <canvas id="title-art" width="240" height="72"></canvas>
       </div>
-      <h1 class="game-title">GROW IT!<br /><span>GARDEN</span></h1>
-      <p class="game-subtitle">Cozy Hydroponics Simulator &bull; Endless Quota Run</p>
+      <div class="title-head">
+        <h1 class="game-title">GROW IT!<br /><span>GARDEN</span></h1>
+        <p class="game-subtitle">Cozy Hydroponics Simulator &bull; Endless Quota Run</p>
+      </div>
+
+      <!-- Auto-Saved Run Resume Card (shown automatically when a save exists) -->
+      <div id="title-save-box" class="save-box hidden">
+        <div class="save-box-info">
+          <div class="save-box-tag">AUTO-SAVED RUN</div>
+          <div id="title-save-meta" class="save-box-meta">Day 1 &bull; $20 &bull; 0 Harvests</div>
+        </div>
+        <div class="save-box-actions">
+          <button id="btn-continue-save" class="px-btn btn-amber">▶ CONTINUE</button>
+          <button id="btn-delete-save" class="px-btn btn-red btn-sm" title="Delete saved run">✕</button>
+        </div>
+      </div>
 
       <div class="toggle-grid">
         <div class="toggle-row">
@@ -219,10 +248,12 @@
     <div class="modal-panel compact-panel">
       <h2 class="modal-heading">PAUSED</h2>
       <p class="modal-copy">Take a breather — your plants won't bolt while paused.</p>
+      <div id="pause-save-note" class="pause-save-note">● Progress auto-saved to browser storage</div>
       <div class="modal-btn-row">
         <button id="btn-resume" class="px-btn btn-green">▶ RESUME</button>
-        <a href="reference.html" target="_blank" rel="noopener" class="px-btn btn-cream">REF SHEET ↗</a>
-        <button id="btn-restart-pause" class="px-btn btn-red">RESTART</button>
+        <button id="btn-save-quit" class="px-btn btn-amber">SAVE &amp; MENU</button>
+        <a href="reference.html" target="_blank" rel="noopener" class="px-btn btn-cream">REF ↗</a>
+        <button id="btn-restart-pause" class="px-btn btn-red">NEW RUN</button>
       </div>
     </div>
   </div>
@@ -233,7 +264,7 @@
       <div class="shop-header">
         <div>
           <h2 id="shop-title" class="modal-heading">DAY 1 CLEARED!</h2>
-          <div id="shop-summary" class="shop-summary">Revenue $64 / $45 &bull; Bonus +$24</div>
+          <div id="shop-summary" class="shop-summary">Revenue $64 / $50 &bull; Bonus +$15</div>
         </div>
         <div class="shop-header-right">
           <div class="shop-wallet">
@@ -305,23 +336,23 @@
       </div>
       <div class="help-grid">
         <div class="help-block">
-          <h3>1. Plant &amp; Harvest</h3>
-          <p>Select a seed from the pantry, then click an empty pot inside any unlocked bay. Crops grow through <strong>Seed &rarr; Seedling &rarr; Growing &rarr; Ripe &rarr; Overgrown</strong>. Click a sparkling <strong>Ripe</strong> crop for full payout! Wait too long and it bolts (40% salvage) or dies.</p>
+          <h3>1. Market &amp; Variety</h3>
+          <p>Prices rotate daily: <strong>🔥 HOT (1.6×)</strong> crops pay big, <strong>LOW (0.65×)</strong> slump. Harvesting the same crop repeatedly triggers <strong>oversupply saturation</strong> — selling only Peppers crashes their price! Complete the daily <strong>Chef's Order</strong> for a cash bonus.</p>
         </div>
         <div class="help-block">
           <h3>2. Balance pH, EC &amp; Light</h3>
-          <p>Use each bay's dock buttons to spend finite supplies: <strong>pH&minus;/pH+</strong> (pH Down / Up), <strong>EC&minus;/EC+</strong> (Fresh Water / Nutrients A+B), and the free 3-step <strong>Light</strong> switch (Low / Med / High). Note: Lettuce &amp; Spinach bolt faster under High light!</p>
+          <p>Spend finite supplies per bay: <strong>pH&minus;/pH+</strong> (pH Down / Up), <strong>EC&minus;/EC+</strong> (Fresh Water / Nutrients A+B), and free <strong>Light</strong> (Low / Med / High). Heavy feeders like Peppers drain nutrients fast, and Lettuce/Spinach bolt quickly in High light.</p>
         </div>
         <div class="help-block">
           <h3>3. Random Challenges</h3>
-          <p><strong>Algae:</strong> Clear instantly with <strong>H₂O₂</strong> or click <strong>SCRUB</strong> 4×.<br />
+          <p><strong>Algae:</strong> Clear with <strong>H₂O₂</strong> or click <strong>SCRUB</strong> 4×.<br />
           <strong>Root Rot:</strong> Treat immediately with <strong>H₂O₂</strong>.<br />
           <strong>Clogged Pump:</strong> Click <strong>FLUSH</strong> (or the red wrench) 3×.<br />
           <strong>Power Outage:</strong> Flip the <strong>Wall Breaker</strong> (or press <kbd>B</kbd>).</p>
         </div>
         <div class="help-block">
-          <h3>4. Quota, Shop &amp; Grace</h3>
-          <p>You can open the <strong>Midday Shop</strong> anytime during a day at <strong>0.25× slow-mo</strong>, though prices carry a markup (+25% Day 1 up to 2× later). You also get <strong>1-day leniency per run</strong>: if you miss a quota once, you must pay off the owed <strong>DEBT</strong> the next day (excess revenue pays it automatically).</p>
+          <h3>4. Scaling Quota &amp; Auto-Save</h3>
+          <p>Quotas grow <strong>exponentially</strong> each day. Open the <strong>Midday Shop</strong> anytime at <strong>0.25× slow-mo</strong> (+25% to 2× markup). You get <strong>1-day grace</strong> per run (shortfall becomes auto-paid <strong>DEBT</strong>). Progress auto-saves to your browser!</p>
         </div>
       </div>
       <div class="help-keys">
@@ -334,7 +365,7 @@
     </div>
   </div>
 
-  <!-- SECRET ADMIN PANEL (3× click green leaf/lemon icon + hold) -->
+  <!-- SECRET ADMIN PANEL (3× click green lemon icon + hold) -->
   <div id="modal-admin" class="modal-backdrop hidden">
     <div class="modal-panel admin-panel">
       <div class="admin-header">
@@ -384,16 +415,17 @@
           <div class="admin-row wrap">
             <button id="admin-toggle-chall" class="px-btn btn-wood btn-sm">CHALL: ON</button>
             <button id="admin-toggle-pro" class="px-btn btn-wood btn-sm">PRO: OFF</button>
+            <button id="admin-clear-save" class="px-btn btn-red btn-sm">CLEAR SAVE</button>
           </div>
         </section>
 
-        <!-- Stock & Systems -->
+        <!-- Stock & Market -->
         <section class="admin-box">
-          <h3>SUPPLIES, SEEDS &amp; BAYS</h3>
+          <h3>STOCK, MARKET &amp; BAYS</h3>
           <div class="admin-row wrap">
-            <button id="admin-restock-supplies" class="px-btn btn-green btn-sm">+10 ALL SUPPLIES</button>
-            <button id="admin-restock-seeds" class="px-btn btn-green btn-sm">+10 ALL SEEDS</button>
-            <button id="admin-unlock-bays" class="px-btn btn-amber btn-sm">UNLOCK ALL BAYS</button>
+            <button id="admin-restock-supplies" class="px-btn btn-green btn-sm">+10 SUPPLIES</button>
+            <button id="admin-restock-seeds" class="px-btn btn-green btn-sm">+10 SEEDS</button>
+            <button id="admin-unlock-bays" class="px-btn btn-amber btn-sm">UNLOCK BAYS</button>
             <button id="admin-max-upgrades" class="px-btn btn-amber btn-sm">MAX UPGRADES</button>
           </div>
           <div class="admin-row wrap">
@@ -401,6 +433,11 @@
             <button id="admin-heal-all" class="px-btn btn-cream btn-sm">HEAL ALL</button>
             <button id="admin-stabilize-bays" class="px-btn btn-blue btn-sm">pH 6 / EC 1.5</button>
             <button id="admin-clear-dead" class="px-btn btn-wood btn-sm">CLEAR DEAD</button>
+          </div>
+          <div class="admin-row wrap">
+            <button id="admin-cycle-market" class="px-btn btn-amber btn-sm">CYCLE MARKET</button>
+            <button id="admin-reset-saturation" class="px-btn btn-blue btn-sm">RESET SAT.</button>
+            <button id="admin-complete-order" class="px-btn btn-green btn-sm">FINISH ORDER</button>
           </div>
         </section>
 
